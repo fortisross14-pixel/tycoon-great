@@ -9,7 +9,10 @@ A low-poly tycoon about running a racing team's factory. You never drive the car
 - **Upgrades are real objects.** Each one is designed, tested in the wind tunnel or on a rig, built in the workshops and fitted to a car before the transporter leaves on Friday.
 - **Sunday decides.** Watch qualifying and the race, with pit stops, failures and overtakes, against nine rival teams.
 - **A team to run.** Ten staff roles, drivers, sponsors, a tech tree, factory tours and a merchandise shop, loans, random events.
-- **Nine scenarios** with bronze, silver and gold goals, from a lock-up under the railway arches to a world title, plus an open-ended career.
+- **A career ladder.** Start with two karts in a rented garage: county kart cup, national karts, Club Formula, GP2, then the Formula Apex world championship. Finish a season in the top two to move up, and buy bigger premises as you grow.
+- **A new car every winter.** Pick a concept for next season's circuits, design the chassis and aero package, build and fit them before round one, then upgrade race by race.
+- **People and repairs.** Canteen, changing room, training room (idle staff gain skill), gym and simulator for drivers; crashed cars are repaired in the bay.
+- **Eight more scenarios** with bronze, silver and gold goals, from a lock-up under the railway arches to a world title.
 
 ## Play
 

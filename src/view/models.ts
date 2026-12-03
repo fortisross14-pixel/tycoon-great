@@ -176,6 +176,28 @@ export function carGeometry(primary: string, secondary: string): THREE.BufferGeo
   return carGeo(primary, secondary).build()
 }
 
+export function kartGeometry(primary: string, secondary: string): THREE.BufferGeometry {
+  const g = new Geo()
+  // frame and floor tray
+  g.slab(0.5, 0.03, 1.2, CF, 0, 0.06, 0)
+  for (const sx of [-1, 1]) g.slab(0.04, 0.04, 1.25, STEEL, sx * 0.27, 0.07, 0)
+  // nose cone, front bumper, side pods
+  g.slab(0.5, 0.12, 0.3, primary, 0, 0.08, -0.72)
+  g.slab(0.34, 0.16, 0.2, secondary, 0, 0.16, -0.62)
+  g.slab(0.86, 0.06, 0.08, primary, 0, 0.06, -0.86)
+  for (const sx of [-1, 1]) g.slab(0.16, 0.12, 0.62, primary, sx * 0.4, 0.07, -0.02)
+  // seat, steering, engine
+  g.slab(0.3, 0.04, 0.3, BLACK, 0, 0.1, 0.18)
+  g.box(0.3, 0.3, 0.05, BLACK, 0, 0.26, 0.36, { rx: 0.25 })
+  g.cyl(0.015, 0.015, 0.3, STEEL, 0, 0.22, -0.24, 6, { rx: -0.9 })
+  g.cyl(0.1, 0.1, 0.02, BLACK, 0, 0.32, -0.14, 8, { rx: 0.7 })
+  g.slab(0.2, 0.2, 0.24, STEEL, 0.3, 0.1, 0.42)
+  g.slab(0.1, 0.1, 0.14, RED, 0.3, 0.3, 0.42)
+  g.slab(0.8, 0.05, 0.06, primary, 0, 0.1, 0.68)
+  for (const sx of [-1, 1]) { wheel(g, 0.11, 0.12, sx * 0.4, -0.5, L2); wheel(g, 0.13, 0.18, sx * 0.44, 0.5, L2) }
+  return g.build()
+}
+
 export function truckGeometry(primary: string, secondary: string): THREE.BufferGeometry {
   const g = new Geo()
   // trailer z -1.95 .. 4.25
@@ -1514,6 +1536,81 @@ export const MODEL_BUILDERS: Record<string, () => THREE.BufferGeometry> = {
     for (const y of [0.44, 0.6]) g.box(1.8, 0.12, 0.04, WOOD, 0, y, -0.2 - (y - 0.3) * 0.15, { rx: -0.15 })
     return g.build()
   },
+  lathe: () => {
+    const g = new Geo()
+    g.slab(1.7, 0.42, 0.5, '#4f6b57', 0, 0, -0.1)
+    g.slab(1.7, 0.08, 0.3, STEEL, 0, 0.42, -0.1)
+    g.slab(0.4, 0.4, 0.44, '#3f5a48', -0.62, 0.5, -0.1)
+    g.cyl(0.13, 0.13, 0.12, L2, -0.36, 0.68, -0.1, 10, { rz: H })
+    g.cyl(0.05, 0.05, 0.7, L1, 0.05, 0.68, -0.1, 8, { rz: H })
+    g.slab(0.2, 0.26, 0.3, '#3f5a48', 0.55, 0.5, -0.1)
+    g.slab(0.24, 0.12, 0.34, DK, 0.05, 0.5, 0.0)
+    g.cyl(0.07, 0.07, 0.03, RED, 0.05, 0.62, 0.2, 8, { rx: H })
+    // welder
+    g.slab(0.3, 0.36, 0.26, YE, 0.68, 0, 0.3)
+    g.slab(0.2, 0.04, 0.2, DK, 0.68, 0.36, 0.3)
+    return g.build()
+  },
+  testbench: () => {
+    const g = new Geo()
+    bench(g, 1.84, 0.8, 0, 0, STEEL, 0.5, DK)
+    for (const sx of [-1, 1]) g.cyl(0.14, 0.14, 0.5, L2, sx * 0.45, 0.62, 0.05, 10, { rz: H })
+    g.slab(0.6, 0.2, 0.34, CF, 0, 0.5, 0.05)
+    g.slab(0.3, 0.18, 0.2, OR, -0.05, 0.7, 0.05)
+    g.slab(0.5, 0.5, 0.06, DK, 0.6, 0.5, -0.34)
+    g.slab(0.42, 0.34, 0.01, SCR, 0.6, 0.62, -0.3)
+    g.slab(0.3, 0.03, 0.01, GR, 0.6, 0.78, -0.29)
+    g.slab(0.2, 0.03, 0.01, YE, 0.56, 0.7, -0.29)
+    return g.build()
+  },
+  jig: () => {
+    const g = new Geo()
+    g.slab(1.8, 0.08, 1.8, DK, 0, 0, 0)
+    for (const sx of [-1, 1]) g.slab(0.1, 0.1, 1.7, YE, sx * 0.6, 0.08, 0)
+    for (const sz of [-1, 1]) g.slab(1.3, 0.1, 0.1, YE, 0, 0.08, sz * 0.6)
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { g.slab(0.1, 0.5, 0.1, STEEL, sx * 0.6, 0.18, sz * 0.6); g.slab(0.18, 0.06, 0.18, RED, sx * 0.6, 0.68, sz * 0.6) }
+    g.slab(0.5, 0.04, 0.3, L2, 0, 0.18, 0)
+    return g.build()
+  },
+  shower: () => {
+    const g = new Geo()
+    g.slab(0.86, 0.06, 0.86, L1, 0, 0, 0)
+    g.slab(0.86, 1.5, 0.05, WHITE, 0, 0.06, -0.4)
+    g.slab(0.05, 1.5, 0.86, GLASS, -0.4, 0.06, 0)
+    g.cyl(0.02, 0.02, 1.3, STEEL, 0.2, 0.7, -0.34, 6)
+    g.slab(0.2, 0.04, 0.2, STEEL, 0.2, 1.36, -0.24)
+    g.slab(0.06, 0.06, 0.04, BL, 0.2, 0.8, -0.36)
+    return g.build()
+  },
+  cbench: () => {
+    const g = new Geo()
+    g.slab(1.7, 0.06, 0.4, WOOD, 0, 0.3, 0)
+    for (const sx of [-1, 1]) g.slab(0.06, 0.3, 0.36, DK, sx * 0.7, 0, 0)
+    g.slab(1.7, 0.04, 0.04, DK, 0, 1.2, -0.3)
+    for (const sx of [-1, 1]) g.slab(0.04, 1.2, 0.04, DK, sx * 0.8, 0, -0.3)
+    for (const [x, c] of [[-0.5, OR], [0, BL], [0.5, WHITE]] as [number, string][]) g.slab(0.26, 0.4, 0.06, c, x, 0.78, -0.3)
+    return g.build()
+  },
+  traindesk: () => {
+    const g = new Geo()
+    desk(g, 1.7, 0.6, 0, -0.1, WHITE)
+    monitor(g, 0.5, 0.3, -0.3, 0.42, -0.24, 0, [[-0.2, 0.1, 0.4, 0.3, GR], [0.2, -0.15, 0.3, 0.3, YE]])
+    g.slab(0.3, 0.03, 0.22, BL, 0.4, 0.42, -0.08, { ry: 0.2 })
+    g.slab(0.26, 0.02, 0.2, WHITE, 0.42, 0.45, -0.08, { ry: 0.2 })
+    chair(g, 0, 0.3, GR)
+    return g.build()
+  },
+  projector: () => {
+    const g = new Geo()
+    wallBoard(g, 1.7, 1.0, 0.5, WHITE, DK)
+    const z = -0.345
+    g.box(0.9, 0.5, 0.01, '#274060', -0.2, 1.05, z)
+    g.box(0.5, 0.04, 0.01, YE, -0.3, 1.2, z + 0.006)
+    g.box(0.7, 0.03, 0.01, WHITE, -0.25, 1.08, z + 0.006)
+    g.box(0.6, 0.03, 0.01, WHITE, -0.3, 0.98, z + 0.006)
+    g.box(0.3, 0.3, 0.01, OR, 0.5, 1.0, z)
+    return g.build()
+  },
   rock: () => {
     const g = new Geo()
     g.ball(0.3, '#8d939b', -0.04, 0.2, 0, 0, { sy: 0.7, ry: 0.4 })
@@ -1538,6 +1635,7 @@ export const MODEL_SIZE: Record<string, [number, number]> = {
   merchrack: [1, 1], merchshelf: [2, 1], bar: [3, 1], loungeset: [2, 2], bistro: [1, 1], commdesk: [2, 1], meeting: [3, 2],
   plant: [1, 1], cooler: [1, 1], sign: [2, 1], flag: [1, 1], tree: [1, 1], pine: [1, 1], bush: [1, 1],
   flowerbed: [2, 1], obench: [2, 1], rock: [1, 1],
+  lathe: [2, 1], testbench: [2, 1], jig: [2, 2], shower: [1, 1], cbench: [2, 1], traindesk: [2, 1], projector: [2, 1],
 }
 
 const cache = new Map<string, THREE.BufferGeometry>()

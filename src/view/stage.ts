@@ -1,9 +1,9 @@
 import * as THREE from 'three'
-import { AREA, ITEM, ROLE, ROOM, WALL, type RoleId } from '../data'
+import { AREA, ITEM, ROLE, ROOM, TIERS, WALL, type RoleId } from '../data'
 import { edgeSides, footprint, itemCentre, parseEdge, roomAt } from '../sim/plan'
 import { day, hour, type Agent, type State } from '../sim/state'
 import { Geo, SHARED_MAT, mesh } from './kit'
-import { carGeometry, carryGeometry, getModel, personParts, truckGeometry } from './models'
+import { carGeometry, carryGeometry, getModel, kartGeometry, personParts, truckGeometry, vanGeometry } from './models'
 
 /* ============================================================
    The 3D view. Reads the State; never changes it.
@@ -89,7 +89,7 @@ export class Stage {
     for (const a of this.agentObjs.values()) this.scene.remove(a.g)
     this.agentObjs.clear()
     for (const m of this.carMeshes) this.scene.remove(m)
-    this.carMeshes = []
+    this.carMeshes = []; this.carKind = ''
     for (const m of this.showCars.values()) this.scene.remove(m)
     this.showCars.clear()
     for (const m of this.partMeshes.values()) this.scene.remove(m)
@@ -159,13 +159,27 @@ export class Stage {
     return g
   }
 
+  private carKind = ''
+  private carKey(s: State) { return (TIERS[s.tier - 1].kart ? 'kart' : 'car') + s.color + s.color2 }
+  private carGeo(s: State) { return this.cached(this.carKey(s), () => TIERS[s.tier - 1].kart ? kartGeometry(s.color, s.color2) : carGeometry(s.color, s.color2)) }
+  private landKey = ''
   private buildGround() {
     const s = this.s
     this.ground.clear()
     const g = new Geo()
     g.slab(s.w + 60, 0.1, s.d + 60, '#8fbf7a', s.w / 2, -0.12, s.d / 2)             // fields
-    g.slab(s.w, 0.1, s.d, '#c9cfc4', s.w / 2, -0.08, s.d / 2)                        // the plot: concrete
-    g.slab(s.w - 2, 0.1, s.d - 3, '#d6dbd0', s.w / 2, -0.07, (s.d - 2) / 2 + 0.5)   // buildable part, slightly lighter
+    this.landKey = String(s.landRect)
+    if (s.landRect) {
+      const [x0, z0, x1, z1] = s.landRect
+      g.slab(s.w, 0.1, s.d, '#a9c796', s.w / 2, -0.08, s.d / 2)                      // land you do not have yet: rough grass
+      g.slab(x1 - x0 + 3, 0.1, s.d - z0 + 1, '#c9cfc4', (x0 + x1 + 1) / 2, -0.075, (z0 - 1 + s.d) / 2)   // your yard
+      g.slab(x1 - x0 + 1, 0.1, z1 - z0 + 1, '#d6dbd0', (x0 + x1 + 1) / 2, -0.07, (z0 + z1 + 1) / 2)       // buildable part
+      for (let x = x0 - 1; x <= x1 + 2; x += 1) g.slab(0.05, 0.4, 0.05, '#8a6f4d', x, 0, z0 - 1)
+      for (let z = z0 - 1; z <= s.d; z += 1) { g.slab(0.05, 0.4, 0.05, '#8a6f4d', x0 - 1, 0, z); g.slab(0.05, 0.4, 0.05, '#8a6f4d', x1 + 2, 0, z) }
+    } else {
+      g.slab(s.w, 0.1, s.d, '#c9cfc4', s.w / 2, -0.08, s.d / 2)                        // the plot: concrete
+      g.slab(s.w - 2, 0.1, s.d - 3, '#d6dbd0', s.w / 2, -0.07, (s.d - 2) / 2 + 0.5)   // buildable part, slightly lighter
+    }
     g.slab(s.w + 60, 0.1, 3.2, '#4a515c', s.w / 2, -0.07, s.d + 2)                   // road
     for (let x = -28; x < s.w + 28; x += 3) g.slab(1.4, 0.02, 0.12, '#e8e8e0', x, 0.03, s.d + 2)
     g.slab(3, 0.1, 0.5, '#aab0a6', s.gateX + 0.5, -0.06, s.d + 0.2)                   // drive
@@ -263,17 +277,18 @@ export class Stage {
       }
     }
     // the two race cars sit in their bays when they are home
-    while (this.carMeshes.length < s.cars.length) { const m = mesh(this.cached('car' + s.color + s.color2, () => carGeometry(s.color, s.color2))); this.carMeshes.push(m); this.scene.add(m) }
+    if (this.carKind !== this.carKey(s)) { this.carKind = this.carKey(s); for (const m of [...this.carMeshes, ...this.showCars.values()]) m.geometry = this.carGeo(s); if (this.truck) { this.scene.remove(this.truck); this.truck = null } }
+    while (this.carMeshes.length < s.cars.length) { const m = mesh(this.carGeo(s)); this.carMeshes.push(m); this.scene.add(m) }
     for (let c = 0; c < s.cars.length; c++) {
       const bay = Object.values(s.items).find(i => i.def === 'carbay' && i.car === c)
       const m = this.carMeshes[c]
       m.visible = !!bay && s.cars[c].home
-      if (bay) { const [cx, cz] = itemCentre(bay); m.position.set(cx, 0.04, cz); m.rotation.y = bay.rot * Math.PI / 2; m.scale.setScalar(0.9) }
+      if (bay) { const [cx, cz] = itemCentre(bay); m.position.set(cx, 0.04, cz); m.rotation.y = bay.rot * Math.PI / 2; m.scale.setScalar(TIERS[s.tier - 1].kart ? 1.25 : 0.9) }
     }
     for (const [id, m] of this.showCars) if (!s.items[id]) { this.scene.remove(m); this.showCars.delete(id) }
     for (const it of Object.values(s.items)) if (it.def === 'showcar') {
       let m = this.showCars.get(it.id)
-      if (!m) { m = mesh(this.cached('car' + s.color + s.color2, () => carGeometry(s.color, s.color2))); this.showCars.set(it.id, m); this.scene.add(m) }
+      if (!m) { m = mesh(this.carGeo(s)); this.showCars.set(it.id, m); this.scene.add(m) }
       const [cx, cz] = itemCentre(it); m.position.set(cx, 0.12, cz); m.rotation.y = it.rot * Math.PI / 2; m.scale.setScalar(0.88)
     }
     // parts resting on machines
@@ -293,9 +308,9 @@ export class Stage {
       m.scale.setScalar(wi.state === 'done' ? 1.15 : 0.9)
     }
     for (const [id, m] of this.partMeshes) if (!seen.has(id)) { this.scene.remove(m); this.partMeshes.delete(id) }
-    if (!this.truck) { this.truck = mesh(this.cached('truck' + s.color, () => truckGeometry(s.color, s.color2))); this.scene.add(this.truck) }
+    if (!this.truck) { this.truck = mesh(TIERS[s.tier - 1].kart ? this.cached('van', () => vanGeometry()) : this.cached('truck' + s.color, () => truckGeometry(s.color, s.color2))); this.scene.add(this.truck) }
     this.truck.visible = !s.raceWeekend
-    this.truck.position.set(s.gateX + 9, 0, s.d + 1.3); this.truck.rotation.y = Math.PI / 2
+    this.truck.position.set(s.gateX + (TIERS[s.tier - 1].kart ? 5 : 9), 0, s.d + 1.3); this.truck.rotation.y = Math.PI / 2
   }
 
   private agentObj(a: Agent) {
@@ -432,6 +447,7 @@ export class Stage {
     if (!s) return
     const key = `${s.planV}|${this.overlay}|${this.wallsUp}|${this.overlay !== 'none' ? Math.floor(s.t / 60) : 0}`
     if (key !== this.builtKey) { this.builtKey = key; this.buildStructure() }
+    if (this.landKey !== String(s.landRect)) this.buildGround()
     this.syncItems()
     this.syncAgents()
     this.syncSelection()

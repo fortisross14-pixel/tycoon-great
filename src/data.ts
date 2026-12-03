@@ -5,7 +5,7 @@
 export type RoomTypeId =
   | 'corridor' | 'hall' | 'design' | 'raceeng' | 'server' | 'model' | 'tunnel' | 'clean'
   | 'machine' | 'engine' | 'test' | 'qc' | 'bay' | 'stores' | 'sim' | 'gym' | 'staff' | 'wc'
-  | 'reception' | 'trophy' | 'shop' | 'lounge' | 'commercial'
+  | 'reception' | 'trophy' | 'shop' | 'lounge' | 'commercial' | 'locker' | 'training'
 
 export interface RoomType {
   id: RoomTypeId; name: string; color: string; group: 'Design' | 'Build' | 'Race' | 'People' | 'Public'
@@ -34,6 +34,8 @@ export const ROOMS: RoomType[] = [
   { id: 'sim', name: 'Simulator Room', color: '#9a8fd0', group: 'Race', cost: 44, quiet: true, blurb: 'Drivers learn the next circuit before they get there.' },
   { id: 'gym', name: 'Gym', color: '#d0a8c8', group: 'People', cost: 28, blurb: 'Keeps drivers sharp for the last laps.' },
   { id: 'staff', name: 'Canteen', color: '#e3c98f', group: 'People', cost: 26, quiet: true, blurb: 'Breaks, lunch and coffee. Far-away or noisy canteens make unhappy staff.' },
+  { id: 'locker', name: 'Changing Room', color: '#c8d3a8', group: 'People', cost: 24, blurb: 'Lockers and showers. Staff who can change and wash start every day happier.' },
+  { id: 'training', name: 'Training Room', color: '#b0c4e8', group: 'People', cost: 30, quiet: true, blurb: 'People with nothing to do come here to learn. Skills rise over time.' },
   { id: 'wc', name: 'Restroom', color: '#bfe0e6', group: 'People', cost: 28, pub: true, blurb: 'For staff and visitors alike.' },
   { id: 'hall', name: 'Visitor Hall', color: '#e9d8b8', group: 'Public', cost: 16, pub: true, tech: 'tours', blurb: 'Public walkway. Put windows from it onto the interesting rooms.' },
   { id: 'reception', name: 'Reception', color: '#f0c9a0', group: 'Public', cost: 34, pub: true, tech: 'tours', blurb: 'Where factory tours start. Needs a staffed desk.' },
@@ -74,14 +76,14 @@ export const ROLE: Record<string, RoleDef> = Object.fromEntries(ROLES.map(r => [
 /* --- items ---------------------------------------------------- */
 export type StationKind =
   | 'cad' | 'data' | 'model' | 'tunnel' | 'layup' | 'cure' | 'cnc' | 'trim' | 'engb' | 'elec' | 'dyno' | 'rig' | 'qc'
-  | 'bay' | 'pit' | 'mat' | 'parts' | 'sim' | 'gym' | 'rest' | 'wc' | 'recdesk' | 'till' | 'bar' | 'comm'
+  | 'bay' | 'pit' | 'mat' | 'parts' | 'sim' | 'gym' | 'rest' | 'wc' | 'recdesk' | 'till' | 'bar' | 'comm' | 'kbench' | 'train'
 
 export interface ItemDef {
   id: string; name: string
   rooms: RoomTypeId[] | 'any' | 'outdoor'
   w: number; d: number; cost: number
   station?: StationKind
-  tier?: number           // 1..3: speed and quality of the station
+  tier?: number           // 0..3: speed and quality of the station
   cap?: number            // items held (cure, racks) or seats (rest)
   noise?: number          // dB while running
   hum?: number            // dB all the time
@@ -119,6 +121,8 @@ export const ITEMS: ItemDef[] = [
   I('autoclave', 'Autoclave', ['machine'], 2, 2, 38000, { station: 'cure', tier: 1, cap: 2, noise: 62, upkeep: 60 }, 'Cures two carbon parts at a time, unattended.'),
   I('autoclave_l', 'Large Autoclave', ['machine'], 2, 3, 95000, { station: 'cure', tier: 2, cap: 4, noise: 64, upkeep: 110, tech: 'autoclave_l' }, 'Cures four parts at a time, and faster.'),
   // machine shop
+  I('lathe', 'Lathe & Welder', ['machine'], 2, 1, 7500, { station: 'cnc', tier: 0, noise: 76, dust: 40 }, 'Hand fabrication. Slow, cheap, and all a kart team needs.'),
+  I('testbench', 'Test Bench', ['machine', 'bay'], 2, 1, 4200, { station: 'kbench', tier: 1, noise: 70 }, 'A mechanic proves kart designs here before parts are made.'),
   I('cnc', 'CNC Mill', ['machine'], 2, 2, 42000, { station: 'cnc', tier: 1, noise: 80, dust: 55, upkeep: 50 }, 'A machinist cuts metal parts. Loud and dusty.'),
   I('cnc5', '5-Axis CNC', ['machine'], 2, 3, 130000, { station: 'cnc', tier: 2, noise: 78, dust: 45, upkeep: 110, tech: 'cnc5' }, 'Faster and more accurate.'),
   I('trim', 'Finishing Bench', ['machine'], 2, 1, 5200, { station: 'trim', tier: 1, noise: 74, dust: 40 }, 'Trims cured carbon parts to size.'),
@@ -133,6 +137,7 @@ export const ITEMS: ItemDef[] = [
   // race bay
   I('carbay', 'Car Bay', ['bay'], 2, 4, 5000, { station: 'bay', tier: 1, appeal: 3 }, 'One car lives here. You need two.'),
   I('toolchest', 'Tool Chest', ['bay'], 1, 1, 2400, { boost: ['bay', 0.12] }, 'Mechanics in the room work faster (max 3).'),
+  I('jig', 'Repair Jig', ['bay'], 2, 2, 9000, { boost: ['bay', 0.1], appeal: 1 }, 'Straightens bent cars: crash repairs take half the time.'),
   I('pitrig', 'Pit-Stop Rig', ['bay'], 3, 4, 22000, { station: 'pit', tier: 1, noise: 76, appeal: 3 }, 'Mechanics drill pit stops here. Every tenth counts on Sunday.'),
   // stores
   I('matrack', 'Materials Rack', ['stores'], 2, 1, 1800, { station: 'mat', cap: 30 }, 'Holds carbon, metal and electronics.'),
@@ -146,8 +151,12 @@ export const ITEMS: ItemDef[] = [
   // staff
   I('canteen', 'Canteen Table', ['staff'], 2, 2, 1200, { station: 'rest', cap: 4 }, 'Four people can take a break here.'),
   I('coffee', 'Coffee Machine', ['staff', 'design', 'raceeng', 'commercial'], 1, 1, 1500, { comfort: 6 }, 'Breaks in the room restore energy faster; offices like it too.'),
-  I('lockers', 'Lockers', ['staff', 'corridor', 'bay'], 2, 1, 900, { comfort: 4 }, 'A place for a coat and a helmet.'),
+  I('lockers', 'Lockers', ['locker', 'staff', 'corridor', 'bay'], 2, 1, 900, { comfort: 4 }, 'A place for a coat and a helmet.'),
   I('vending', 'Vending Machine', ['staff', 'corridor', 'hall', 'reception'], 1, 1, 1100, { comfort: 3, hum: 40 }, 'Snacks. Small comfort.'),
+  I('shower', 'Shower', ['locker'], 1, 1, 1600, { comfort: 5 }, 'A wash after a day in the workshop.'),
+  I('cbench', 'Changing Bench', ['locker'], 2, 1, 400, { comfort: 3 }, 'Somewhere to sit and lace up.'),
+  I('traindesk', 'Training Station', ['training'], 2, 1, 3800, { station: 'train', tier: 1 }, 'One person at a time studies here when they have no work.'),
+  I('projector', 'Projector Screen', ['training', 'raceeng'], 2, 1, 2200, { boost: ['train', 0.3] }, 'Training stations in the room teach faster.'),
   I('toilet', 'Toilet Cubicle', ['wc'], 1, 1, 1400, { station: 'wc' }, 'One at a time.'),
   I('sink', 'Washbasin', ['wc'], 1, 1, 500, { comfort: 3 }, 'Keeps the restroom decent.'),
   // public
@@ -189,27 +198,33 @@ export const MATS: { id: MatId; name: string; price: number; color: string }[] =
 export interface StepDef { st: StationKind; role?: RoleId; hrs: number; mat?: Partial<Record<MatId, number>>; optional?: boolean; label: string }
 export interface AreaDef {
   id: AreaId; name: string; icon: string; color: string; carry: 'wing' | 'metal' | 'engine' | 'crate'
-  proto: StepDef[]; part: StepDef[]; fitHrs: number; testName: string; tech?: string
+  proto: StepDef[]; part: StepDef[]; kpart: StepDef[]; fitHrs: number; testName: string; tech?: string
   blurb: string
 }
 export const AREAS: AreaDef[] = [
   { id: 'aero', name: 'Aerodynamics', icon: '🪽', color: '#3a86ff', carry: 'wing', fitHrs: 1.5, testName: 'Wind tunnel',
     proto: [{ st: 'model', role: 'technician', hrs: 2, label: 'Build model' }, { st: 'tunnel', role: 'engineer', hrs: 3, label: 'Tunnel test' }],
     part: [{ st: 'layup', role: 'technician', hrs: 2.5, mat: { carbon: 2 }, label: 'Lay-up' }, { st: 'cure', hrs: 4, label: 'Cure' }, { st: 'trim', role: 'machinist', hrs: 1, label: 'Trim' }, { st: 'qc', role: 'engineer', hrs: 0.75, optional: true, label: 'Inspect' }],
+    kpart: [{ st: 'trim', role: 'machinist', hrs: 1.5, mat: { carbon: 1 }, label: 'Shape bodywork' }],
     blurb: 'Wings and floor. Matters most on twisty, high-downforce circuits.' },
   { id: 'chassis', name: 'Chassis', icon: '🛞', color: '#ffd23f', carry: 'metal', fitHrs: 3, testName: 'Seven-post rig',
     proto: [{ st: 'cnc', role: 'machinist', hrs: 1.5, mat: { metal: 1 }, label: 'Prototype' }, { st: 'rig', role: 'engineer', hrs: 3, label: 'Rig test' }],
     part: [{ st: 'layup', role: 'technician', hrs: 3, mat: { carbon: 3 }, label: 'Lay-up' }, { st: 'cure', hrs: 5, label: 'Cure' }, { st: 'cnc', role: 'machinist', hrs: 1.5, mat: { metal: 1 }, label: 'Machine' }, { st: 'qc', role: 'engineer', hrs: 0.75, optional: true, label: 'Inspect' }],
+    kpart: [{ st: 'cnc', role: 'machinist', hrs: 2, mat: { metal: 2 }, label: 'Fabricate' }],
     blurb: 'Suspension, weight and balance. Matters everywhere, most on street circuits.' },
   { id: 'power', name: 'Powertrain', icon: '🔥', color: '#ff5a36', carry: 'engine', fitHrs: 2.5, testName: 'Dyno', tech: 'powertrain',
     proto: [{ st: 'cnc', role: 'machinist', hrs: 2, mat: { metal: 2 }, label: 'Prototype' }, { st: 'engb', role: 'technician', hrs: 2, label: 'Assemble' }, { st: 'dyno', role: 'engineer', hrs: 4, label: 'Dyno test' }],
     part: [{ st: 'cnc', role: 'machinist', hrs: 2.5, mat: { metal: 2 }, label: 'Machine' }, { st: 'engb', role: 'technician', hrs: 2.5, label: 'Assemble' }, { st: 'qc', role: 'engineer', hrs: 0.75, optional: true, label: 'Inspect' }],
+    kpart: [{ st: 'cnc', role: 'machinist', hrs: 2.5, mat: { metal: 1 }, label: 'Port and machine' }],
     blurb: 'Your own engine work on top of the supplied unit. Matters most on power circuits.' },
   { id: 'systems', name: 'Systems', icon: '⚙️', color: '#3ddc97', carry: 'crate', fitHrs: 1.5, testName: 'Seven-post rig',
     proto: [{ st: 'elec', role: 'technician', hrs: 2, mat: { elec: 1 }, label: 'Prototype' }, { st: 'rig', role: 'engineer', hrs: 2, label: 'Rig test' }],
     part: [{ st: 'cnc', role: 'machinist', hrs: 1, mat: { metal: 1 }, label: 'Machine' }, { st: 'elec', role: 'technician', hrs: 2, mat: { elec: 2 }, label: 'Assemble' }, { st: 'qc', role: 'engineer', hrs: 0.75, optional: true, label: 'Inspect' }],
+    kpart: [{ st: 'cnc', role: 'machinist', hrs: 1.5, mat: { metal: 1 }, label: 'Machine' }],
     blurb: 'Gearbox, hydraulics, electronics. A little pace and a lot of reliability.', tech: 'systems' },
 ]
+/** karts are tested on one simple bench, whatever the part */
+export const KPROTO: StepDef[] = [{ st: 'kbench', role: 'mechanic', hrs: 2, label: 'Bench test' }]
 export const AREA: Record<string, AreaDef> = Object.fromEntries(AREAS.map(a => [a.id, a]))
 
 export interface SizeDef { id: 'S' | 'M' | 'L'; name: string; pts: number; gain: number; cost: number; blurb: string }
@@ -243,7 +258,7 @@ export const TECH: Record<string, TechDef> = Object.fromEntries(TECHS.map(t => [
 
 /* --- series, rivals, people ------------------------------------ */
 export interface TierDef {
-  id: number; name: string; short: string
+  id: number; name: string; short: string; kart?: boolean
   money: number           // multiplier on prize, sponsor and project money
   prizePerPoint: number; appearance: number; titlePrize: number
   /** rival total pace in ms at the start of a season: [best, worst] */
@@ -253,11 +268,15 @@ export interface TierDef {
   engine: { name: string; level: number; rel: number; fee: number }[]
 }
 export const TIERS: TierDef[] = [
-  { id: 1, name: 'Club Formula', short: 'CF', money: 1, prizePerPoint: 1800, appearance: 14000, titlePrize: 120000, field: [520, -120], dev: [42, 14], travel: 6000,
+  { id: 1, name: 'County Kart Cup', short: 'KART', kart: true, money: 0.3, prizePerPoint: 380, appearance: 3200, titlePrize: 16000, field: [330, -120], dev: [24, 8], travel: 700,
+    engine: [{ name: 'Club engine', level: -40, rel: 0.0, fee: 500 }, { name: 'Tuned engine', level: 40, rel: 0.01, fee: 1600 }, { name: 'Blueprinted engine', level: 110, rel: 0.02, fee: 3600 }] },
+  { id: 2, name: 'National Kart Championship', short: 'NAT', kart: true, money: 0.55, prizePerPoint: 800, appearance: 7000, titlePrize: 45000, field: [640, 110], dev: [36, 14], travel: 2400,
+    engine: [{ name: 'Sealed spec engine', level: -40, rel: 0.0, fee: 1500 }, { name: 'Tuner-built engine', level: 60, rel: 0.01, fee: 4500 }, { name: 'Factory race engine', level: 150, rel: 0.02, fee: 9500 }] },
+  { id: 3, name: 'Club Formula', short: 'CF', money: 1, prizePerPoint: 1800, appearance: 14000, titlePrize: 120000, field: [520, -120], dev: [42, 14], travel: 6000,
     engine: [{ name: 'Crate engine', level: -60, rel: 0.0, fee: 4000 }, { name: 'Tuned customer unit', level: 60, rel: 0.01, fee: 11000 }, { name: 'Works-spec lease', level: 170, rel: 0.02, fee: 24000 }] },
-  { id: 2, name: 'Continental GP2', short: 'GP2', money: 2.6, prizePerPoint: 5200, appearance: 40000, titlePrize: 450000, field: [1150, 380], dev: [78, 30], travel: 18000,
+  { id: 4, name: 'Continental GP2', short: 'GP2', money: 2.6, prizePerPoint: 5200, appearance: 40000, titlePrize: 450000, field: [1150, 380], dev: [78, 30], travel: 18000,
     engine: [{ name: 'Customer unit', level: 80, rel: 0.0, fee: 14000 }, { name: 'Year-old works unit', level: 230, rel: 0.01, fee: 34000 }, { name: 'Works partnership', level: 380, rel: 0.02, fee: 70000 }] },
-  { id: 3, name: 'Formula Apex World Championship', short: 'APEX', money: 7, prizePerPoint: 16000, appearance: 130000, titlePrize: 2400000, field: [2300, 1250], dev: [125, 55], travel: 60000,
+  { id: 5, name: 'Formula Apex World Championship', short: 'APEX', money: 7, prizePerPoint: 16000, appearance: 130000, titlePrize: 2400000, field: [2300, 1250], dev: [125, 55], travel: 60000,
     engine: [{ name: 'Customer power unit', level: 300, rel: 0.0, fee: 60000 }, { name: 'Works-spec power unit', level: 520, rel: 0.01, fee: 130000 }, { name: 'Exclusive works deal', level: 720, rel: 0.02, fee: 260000 }] },
 ]
 
@@ -307,6 +326,7 @@ export type Objective =
   | { kind: 'quietWeeks'; n: number }        // consecutive weeks with no noise fine while owning a dyno or tunnel
   | { kind: 'debtFree' }
   | { kind: 'promoted'; tier: number }
+  | { kind: 'worldChamp' }
 
 export interface Goal { medal: 'bronze' | 'silver' | 'gold'; title: string; text: string; obj: Objective }
 
@@ -317,6 +337,7 @@ export interface Layout {
   items: [string, number, number, number?][]                          // id, x, z, quarter turns
 }
 
+export interface LandDef { name: string; w: number; d: number; cost: number; tier: number; blurb: string }
 export interface ScenarioDef {
   id: string; name: string; icon: string; tier: number; rounds: number
   w: number; d: number; gateX: number
@@ -335,6 +356,10 @@ export interface ScenarioDef {
   intro: string; brief: string
   goals: Goal[]
   needs?: string                    // scenario id that must have a bronze first
+  lands?: LandDef[]                 // premises you grow into; without it the whole plot is yours
+  pre?: number                      // days before the first race week of season one (default 7)
+  layoutAt?: [number, number]       // where the starting layout sits
+  roundsByTier?: number[]           // races a season in each series
 }
 
 const STARTER: Layout = {
@@ -342,6 +367,14 @@ const STARTER: Layout = {
   doors: [[7, 12, 'S'], [11, 10, 'E'], [9, 6, 'N'], [8, 3, 'E'], [11, 4, 'E'], [10, 2, 'N'], [14, 9, 'N']],
   windows: [[13, 4, 'N'], [15, 4, 'N'], [5, 2, 'N'], [7, 2, 'N'], [16, 6, 'E']],
   items: [['carbay', 5, 7, 0], ['carbay', 8, 7, 0], ['toolchest', 4, 6, 0], ['matrack', 12, 12, 0], ['partsrack', 14, 12, 0], ['cad', 12, 5, 1], ['cad', 15, 6, 3], ['canteen', 5, 3, 0], ['coffee', 4, 2, 0], ['toilet', 9, 0, 0], ['sink', 11, 0, 0]],
+}
+
+/** a rented garage for two karts: fits a 16 x 12 plot */
+const GARAGE: Layout = {
+  rooms: [['bay', 0, 5, 8, 7], ['stores', 8, 8, 4, 4], ['design', 8, 4, 5, 4], ['staff', 0, 1, 5, 4], ['wc', 5, 2, 3, 3]],
+  doors: [[3, 11, 'S'], [7, 9, 'E'], [7, 6, 'E'], [2, 5, 'N'], [6, 5, 'N']],
+  windows: [[9, 4, 'N'], [11, 4, 'N'], [1, 1, 'N'], [3, 1, 'N']],
+  items: [['carbay', 1, 6, 0], ['carbay', 4, 6, 0], ['toolchest', 0, 5, 0], ['matrack', 8, 11, 0], ['partsrack', 10, 11, 0], ['cad', 10, 4, 0], ['canteen', 1, 2, 0], ['coffee', 0, 1, 0], ['toilet', 5, 2, 0], ['sink', 7, 2, 0]],
 }
 
 const GIANT: Layout = {
@@ -364,7 +397,23 @@ const GIANT: Layout = {
 const ZERO: Record<AreaId, number> = { aero: 0, chassis: 0, power: 0, systems: 0 }
 
 export const SCENARIOS: ScenarioDef[] = [
-  { id: 'arches', name: 'The Lock-Up', icon: '🔧', tier: 1, rounds: 6, w: 30, d: 22, gateX: 14, money: 190000, fans: 300,
+  { id: 'career', name: 'From Karts to the Top', icon: '🏁', tier: 1, rounds: 5, roundsByTier: [5, 6, 7, 8, 9], w: 48, d: 32, gateX: 24, money: 60000, fans: 120,
+    car: { aero: 0, chassis: 30, power: 0, systems: 0 }, engine: 0, techs: [], staffSkill: 2,
+    staff: { designer: 1, mechanic: 1, machinist: 1 }, layout: GARAGE, layoutAt: [16, 18], seasons: 99, promotion: true,
+    lands: [
+      { name: 'Rented garage', w: 16, d: 12, cost: 0, tier: 1, blurb: 'Room for two karts and a kettle.' },
+      { name: 'Trading-estate unit', w: 26, d: 18, cost: 32000, tier: 1, blurb: 'A proper workshop with space for a machine shop and an office.' },
+      { name: 'Race works', w: 36, d: 24, cost: 260000, tier: 2, blurb: 'A real factory: clean room, test cells, a design floor.' },
+      { name: 'Technology campus', w: 46, d: 29, cost: 1400000, tier: 4, blurb: 'Wind tunnel, simulator hall, visitor centre. Everything a world champion needs.' },
+    ],
+    intro: 'Two second-hand karts in a rented garage. The world championship is five ladders up.',
+    brief: 'Start in the county kart cup. Design a better kart, sign sponsors, hire mechanics and drivers. Finish a season in the top two to move up: national karts, Club Formula, GP2 and finally Formula Apex. Buy bigger premises as you grow.',
+    goals: [
+      { medal: 'bronze', title: 'Out of the county', text: 'Win promotion to the National Kart Championship', obj: { kind: 'promoted', tier: 2 } },
+      { medal: 'silver', title: 'Real racing cars', text: 'Win promotion to GP2', obj: { kind: 'promoted', tier: 4 } },
+      { medal: 'gold', title: 'Apex', text: 'Win the Formula Apex world championship', obj: { kind: 'worldChamp' } },
+    ] },
+  { id: 'arches', name: 'The Lock-Up', icon: '🔧', tier: 3, rounds: 6, w: 30, d: 22, gateX: 14, money: 190000, fans: 300,
     car: { aero: 40, chassis: 60, power: 0, systems: 0 }, engine: 0, techs: [], staffSkill: 2,
     staff: { designer: 1, mechanic: 2, runner: 1 }, layout: STARTER, seasons: 2,
     intro: 'Two second-hand cars, a rented unit and a dream.',
@@ -374,7 +423,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { medal: 'silver', title: 'Proper outfit', text: 'Finish a season in the top 4', obj: { kind: 'champPos', n: 4 } },
       { medal: 'gold', title: 'First champagne', text: 'Win a race', obj: { kind: 'wins', n: 1 } },
     ] },
-  { id: 'neighbours', name: 'Noisy Neighbours', icon: '🏘️', tier: 1, rounds: 7, w: 26, d: 20, gateX: 12, money: 420000, fans: 800,
+  { id: 'neighbours', name: 'Noisy Neighbours', icon: '🏘️', tier: 3, rounds: 7, w: 26, d: 20, gateX: 12, money: 420000, fans: 800,
     car: { aero: 120, chassis: 120, power: 0, systems: 0 }, engine: 1, techs: ['powertrain', 'acoustic'], staffSkill: 3,
     staff: { designer: 2, engineer: 1, technician: 1, machinist: 1, mechanic: 2, runner: 1 }, layout: STARTER, noiseLimit: 58, seasons: 2,
     intro: 'The council measured your dyno from the pavement.', needs: 'arches',
@@ -384,7 +433,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { medal: 'silver', title: 'Good neighbours', text: 'Run a dyno or tunnel for 4 weeks in a row without a noise fine', obj: { kind: 'quietWeeks', n: 4 } },
       { medal: 'gold', title: 'Quiet champions', text: 'Win the championship', obj: { kind: 'champPos', n: 1 } },
     ] },
-  { id: 'opendoors', name: 'Open Doors', icon: '🎟️', tier: 1, rounds: 7, w: 36, d: 24, gateX: 18, money: 300000, fans: 2500,
+  { id: 'opendoors', name: 'Open Doors', icon: '🎟️', tier: 3, rounds: 7, w: 36, d: 24, gateX: 18, money: 300000, fans: 2500,
     car: { aero: 140, chassis: 140, power: 0, systems: 0 }, engine: 1, techs: ['tours'], staffSkill: 3,
     staff: { designer: 2, technician: 1, machinist: 1, mechanic: 2, runner: 1, host: 1 }, layout: STARTER, seasons: 3,
     intro: 'The fans want in. So do the sponsors.', needs: 'arches',
@@ -394,9 +443,9 @@ export const SCENARIOS: ScenarioDef[] = [
       { medal: 'silver', title: 'Worth the trip', text: 'Reach a 4-star tour rating with 3 sponsors signed', obj: { kind: 'tourRating', n: 4 } },
       { medal: 'gold', title: 'The people’s team', text: 'Reach 20,000 fans', obj: { kind: 'fans', n: 20000 } },
     ] },
-  { id: 'cleansheet', name: 'The Clean Sheet', icon: '📐', tier: 2, rounds: 8, w: 42, d: 28, gateX: 20, money: 1500000, fans: 6000,
+  { id: 'cleansheet', name: 'The Clean Sheet', icon: '📐', tier: 4, rounds: 8, w: 42, d: 28, gateX: 20, money: 1500000, fans: 6000,
     car: { ...ZERO }, engine: 0, techs: ['cad2', 'cutter', 'tours'], staffSkill: 3,
-    staff: {}, layout: null, seasons: 2,
+    staff: {}, layout: null, seasons: 2, pre: 21,
     intro: 'An empty field, a full bank account, one winter.', needs: 'arches',
     brief: 'A new entry in GP2 with new rules: every car starts from nothing. There is no building and no staff. Design the whole factory from a bare plot before the first race.',
     goals: [
@@ -404,7 +453,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { medal: 'silver', title: 'Regulars', text: 'Take 3 podiums', obj: { kind: 'podiums', n: 3 } },
       { medal: 'gold', title: 'Right first time', text: 'Win the championship', obj: { kind: 'champPos', n: 1 } },
     ] },
-  { id: 'twoseconds', name: 'Two Seconds', icon: '⏱️', tier: 2, rounds: 8, w: 34, d: 24, gateX: 16, money: 600000, fans: 5000,
+  { id: 'twoseconds', name: 'Two Seconds', icon: '⏱️', tier: 4, rounds: 8, w: 34, d: 24, gateX: 16, money: 600000, fans: 5000,
     car: { aero: 520, chassis: 500, power: 0, systems: 60 }, engine: 1, techs: ['systems', 'rig', 'cutter'], staffSkill: 3,
     staff: { designer: 2, engineer: 1, technician: 2, machinist: 1, mechanic: 3, runner: 1 }, layout: STARTER, seasons: 2,
     intro: 'A quick car that loses every race in the pit lane.', needs: 'arches',
@@ -414,7 +463,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { medal: 'silver', title: 'Drilled', text: 'Average pit stop of 2.6 s or better', obj: { kind: 'pit', n: 2.6 } },
       { medal: 'gold', title: 'Won in the lane', text: 'Win 3 races', obj: { kind: 'wins', n: 3 } },
     ] },
-  { id: 'budgetcap', name: 'The Cap', icon: '🧮', tier: 2, rounds: 8, w: 36, d: 26, gateX: 18, money: 800000, fans: 9000,
+  { id: 'budgetcap', name: 'The Cap', icon: '🧮', tier: 4, rounds: 8, w: 36, d: 26, gateX: 18, money: 800000, fans: 9000,
     car: { aero: 600, chassis: 560, power: 0, systems: 100 }, engine: 1, techs: ['systems', 'rig', 'cad2', 'cutter', 'tours'], staffSkill: 3,
     staff: { designer: 3, engineer: 2, technician: 2, machinist: 2, mechanic: 3, runner: 2, cleaner: 1 }, layout: STARTER, budgetCap: 420000, seasons: 2,
     intro: 'Everyone gets the same money. Spend yours better.', needs: 'cleansheet',
@@ -424,7 +473,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { medal: 'silver', title: 'Efficient', text: 'Finish a season in the top 3', obj: { kind: 'champPos', n: 3 } },
       { medal: 'gold', title: 'Cap kings', text: 'Win the championship', obj: { kind: 'champPos', n: 1 } },
     ] },
-  { id: 'giant', name: 'Fallen Giant', icon: '🏚️', tier: 3, rounds: 8, w: 46, d: 30, gateX: 22, money: 900000, debt: 6000000, fans: 60000,
+  { id: 'giant', name: 'Fallen Giant', icon: '🏚️', tier: 5, rounds: 8, w: 46, d: 30, gateX: 22, money: 900000, debt: 6000000, fans: 60000,
     car: { aero: 1100, chassis: 1050, power: 150, systems: 200 }, engine: 0, techs: ['powertrain', 'systems', 'rig', 'cad2', 'cutter', 'tours', 'cfd'], staffSkill: 3,
     staff: { designer: 4, engineer: 3, technician: 3, machinist: 2, mechanic: 4, runner: 1, cleaner: 1, marketer: 1 }, layout: GIANT, seasons: 3,
     intro: 'Seven titles on the wall. Last place on the grid.', needs: 'cleansheet',
@@ -434,7 +483,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { medal: 'silver', title: 'Paid in full', text: 'Clear the debt', obj: { kind: 'debtFree' } },
       { medal: 'gold', title: 'The giant wakes', text: 'Take 4 podiums', obj: { kind: 'podiums', n: 4 } },
     ] },
-  { id: 'worldtitle', name: 'World Title', icon: '👑', tier: 3, rounds: 9, w: 48, d: 32, gateX: 24, money: 4000000, fans: 30000,
+  { id: 'worldtitle', name: 'World Title', icon: '👑', tier: 5, rounds: 9, w: 48, d: 32, gateX: 24, money: 4000000, fans: 30000,
     car: { aero: 900, chassis: 900, power: 0, systems: 150 }, engine: 1, techs: ['systems', 'rig', 'cad2', 'cutter', 'tours', 'merch'], staffSkill: 4,
     staff: { designer: 3, engineer: 2, technician: 2, machinist: 2, mechanic: 4, runner: 2, cleaner: 1, marketer: 1, host: 1 }, layout: STARTER, seasons: 4,
     intro: 'Midfield money, championship ambition.', needs: 'cleansheet',
@@ -443,16 +492,6 @@ export const SCENARIOS: ScenarioDef[] = [
       { medal: 'bronze', title: 'Winners', text: 'Win a race', obj: { kind: 'wins', n: 1 } },
       { medal: 'silver', title: 'Contenders', text: 'Finish a season in the top 2', obj: { kind: 'champPos', n: 2 } },
       { medal: 'gold', title: 'Champions of the world', text: 'Win the championship', obj: { kind: 'champPos', n: 1 } },
-    ] },
-  { id: 'career', name: 'Career', icon: '♾️', tier: 1, rounds: 7, w: 48, d: 32, gateX: 24, money: 260000, fans: 500,
-    car: { aero: 40, chassis: 60, power: 0, systems: 0 }, engine: 0, techs: [], staffSkill: 2,
-    staff: { designer: 1, mechanic: 2, runner: 1 }, layout: STARTER, seasons: 99, promotion: true,
-    intro: 'No deadline. Climb from Club Formula to the world championship.',
-    brief: 'A big plot and all the time you like. Win a championship (or finish second) to be promoted to the next series.',
-    goals: [
-      { medal: 'bronze', title: 'Going up', text: 'Win promotion to GP2', obj: { kind: 'promoted', tier: 2 } },
-      { medal: 'silver', title: 'The big time', text: 'Win promotion to Formula Apex', obj: { kind: 'promoted', tier: 3 } },
-      { medal: 'gold', title: 'Apex', text: 'Win the world championship', obj: { kind: 'champPos', n: 1 } },
     ] },
 ]
 export const SCENARIO: Record<string, ScenarioDef> = Object.fromEntries(SCENARIOS.map(s => [s.id, s]))

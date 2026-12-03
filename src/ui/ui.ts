@@ -1,4 +1,4 @@
-import { AREA, AREAS, DOW, ITEM, ITEMS, MATS, ROLE, ROLES, ROOM, ROOMS, SCENARIO, SCENARIOS, SIZES, TECHS, WALLS, fmtMoney, type RoleId, type RoomTypeId } from '../data'
+import { AREA, AREAS, DOW, ITEM, ITEMS, MATS, ROLE, ROLES, ROOM, ROOMS, SCENARIO, SCENARIOS, SIZES, TECHS, TIERS, WALLS, fmtMoney, type RoleId, type RoomTypeId } from '../data'
 import { trackById } from '../race/tracks'
 import { focus } from '../sim/env'
 import { sellValue } from '../sim/plan'
@@ -31,6 +31,25 @@ export function nextHint(s: State, g: Game): string | null {
   const room = (t: RoomTypeId) => Object.values(s.rooms).some(r => r.type === t)
   if (!Object.keys(s.rooms).length) return 'Empty plot. Pick <b>Rooms</b> on the left and drag out a Race Bay first.'
   if (Object.values(s.items).filter(i => i.def === 'carbay').length < 2) return 'Each car needs a <b>Car Bay</b>: build a Race Bay and place two.'
+  const kart = !!team.tier(s).kart, nl = team.nextLand(s)
+  if (s.projects.some(p => p.launch && p.state === 'design') && !role('designer')) return 'The new car needs drawing: hire a <b>Designer</b>.'
+  if (kart) {
+    if (!s.projects.length && !s.cars.some(c => AREAS.some(a => c.fits[a.id].length))) return 'Open <b>Upgrades</b> and start your first chassis tweak.'
+    if (!role('designer')) return 'Hire a <b>Designer</b> in Staff so designs get drawn.'
+    if (!has('cad')) return 'Designers need a <b>CAD Desk</b> in a Design Office.'
+    if (!room('machine')) return 'Kart parts are made in a <b>Machine Shop</b>. Drag out a small one beside the garage.'
+    if (!has('cnc')) return 'Put a <b>Lathe & Welder</b> in the Machine Shop for chassis and engine parts.'
+    if (!has('trim')) return 'Add a <b>Finishing Bench</b> to shape bodywork.'
+    if (!has('kbench')) return 'A <b>Test Bench</b> proves a design before you build it. Untested parts are a gamble.'
+    if (!role('machinist')) return 'Hire a <b>Machinist</b> to make the parts.'
+    if (!role('mechanic')) return 'Hire a <b>Mechanic</b> to fit parts and repair the karts.'
+    if (s.sponsors.length < 2 && s.offers.length) return 'Money is tight early on: sign a sponsor in <b>Sponsors</b>.'
+    if (nl && s.tier >= nl.tier && s.money > nl.cost * 1.4) return `You can afford bigger premises: see <b>Goals</b> for the ${nl.name}.`
+    if (!has('pit')) return 'A <b>Pit-Stop Rig</b> in the Race Bay lets mechanics drill stops: seconds gained on Sunday.'
+    if (!has('train')) return 'A <b>Training Room</b> turns idle time into skill.'
+    return null
+  }
+  if (nl && s.tier >= nl.tier && s.money > nl.cost * 1.4) return `You can afford bigger premises: see <b>Goals</b> for the ${nl.name}.`
   if (!s.projects.length && !s.cars.some(c => AREAS.some(a => c.fits[a.id].length))) return 'Open <b>Upgrades</b> and start your first aero upgrade.'
   if (!role('designer')) return 'Hire a <b>Designer</b> in Staff so designs get drawn.'
   if (!has('cad')) return 'Designers need a <b>CAD Desk</b> in a Design Office.'
@@ -74,6 +93,7 @@ function describe(s: State, a: Agent): string {
     case 'sim': return verb + 'Simulator'
     case 'gym': return verb + 'Gym'
     case 'data': return verb + 'Setup work'
+    case 'train': return verb + 'Training'
     case 'clean': return verb + 'Cleaning'
     case 'post': return verb + (it ? ITEM[it.def].name : 'Desk')
     case 'comm': return verb + 'Chasing sponsors'
@@ -213,9 +233,14 @@ export class UI {
 
   private pGoals(s: State) {
     const sc = team.scen(s)
-    return `<h3>${sc.icon} ${sc.name}</h3><!--body--><p>${esc(sc.brief)}</p>
+    const nl = team.nextLand(s), cur = sc.lands?.[s.land]
+    const premises = cur ? `<h4>Premises</h4><div class="box"><div class="arow"><b>🏠 ${cur.name}</b><span class="muted">${cur.w}×${cur.d} tiles</span></div>
+      ${nl ? `<div class="line"><span>Next: <b>${nl.name}</b> (${nl.w}×${nl.d})</span><span>${fmtMoney(nl.cost)}</span></div><small class="muted">${esc(nl.blurb)}</small>
+      <div class="tools">${btn('buyland', s.tier < nl.tier ? `Needs ${TIERS[nl.tier - 1].name}` : 'Move in', 'small', s.tier < nl.tier || s.money < nl.cost)}</div>` : '<small class="muted">The biggest site there is.</small>'}</div>` : ''
+    const ladder = sc.promotion ? `<h4>The ladder</h4>${TIERS.map(t => `<div class="line ${t.id === s.tier ? '' : 'muted'}"><span>${t.id < s.tier ? '✓' : t.id === s.tier ? '▶' : '·'} ${t.name}</span><span>${t.id === s.tier ? 'you are here' : ''}</span></div>`).join('')}<p class="muted">Finish a season first or second to move up.</p>` : ''
+    return `<h3>${sc.icon} ${sc.name}</h3><!--body--><p>${esc(sc.brief)}</p>${premises}
       ${sc.goals.map(gl => { const p = team.goalProgress(s, gl); const got = s.medals.includes(gl.medal); return `<div class="box goal ${got ? 'done' : ''}"><div class="medal ${gl.medal}">${got ? '✓' : ''}</div><div><b>${gl.title}</b><div>${gl.text}</div><small>${got ? 'Achieved' : p.label}</small></div></div>` }).join('')}
-      <p class="muted">${sc.seasons < 90 ? `Season ${Math.min(s.season, sc.seasons)} of ${sc.seasons}.` : 'No deadline.'} ${sc.noiseLimit ? `Noise limit at the fence: ${sc.noiseLimit} dB (now ${Math.round(s.noiseBoundary)}).` : ''} ${sc.budgetCap ? `Development cap: ${fmtMoney(sc.budgetCap)} a season.` : ''}</p>`
+      ${ladder}<p class="muted">${sc.seasons < 90 ? `Season ${Math.min(s.season, sc.seasons)} of ${sc.seasons}.` : 'No deadline.'} ${sc.noiseLimit ? `Noise limit at the fence: ${sc.noiseLimit} dB (now ${Math.round(s.noiseBoundary)}).` : ''} ${sc.budgetCap ? `Development cap: ${fmtMoney(sc.budgetCap)} a season.` : ''}</p>`
   }
 
   private pUpgrades(s: State) {
@@ -229,11 +254,11 @@ export class UI {
     const projs = s.projects.filter(p => p.state !== 'done').map(p => {
       const a = AREA[p.area], wis = team.partsOf(s, p.id)
       let body = ''
-      if (p.state === 'design') body = `${bar(p.pts, p.need)}<small>Design ${Math.round(p.pts)}/${p.need} · ${p.skipTest ? 'will skip testing' : team.canTest(s, p.area) ? `then ${a.testName.toLowerCase()} test` : `no ${a.testName.toLowerCase()}: will go untested`}</small>`
+      if (p.state === 'design') body = `${bar(p.pts, p.need)}<small>Design ${Math.round(p.pts)}/${p.need} · ${p.skipTest ? 'will skip testing' : team.canTest(s, p.area) ? `then ${team.testName(s, p.area).toLowerCase()} test` : `no ${team.testName(s, p.area).toLowerCase()}: will go untested`}</small>`
       else if (p.state === 'test') { const wi = wis[0]; body = `<small>Testing: ${wi ? `${stepsOf(wi)[wi.step]?.label ?? ''} (${wi.state === 'working' ? 'in progress' : 'waiting'})` : ''}</small>` }
       else body = wis.map(w => `<div class="wi"><span>${w.car >= 0 ? `Car ${w.car + 1}` : 'Spare'}</span><span class="steps">${stepsOf(w).map((st, i) => `<i class="${i < w.step ? 'd' : i === w.step && w.state !== 'done' ? (w.state === 'working' || w.state === 'auto' ? 'a' : 'w') : w.state === 'done' ? 'd' : ''}" title="${st.label}"></i>`).join('')}</span><small>${w.state === 'done' ? 'ready to fit' : (stepsOf(w)[w.step]?.label ?? '') + (w.state === 'working' || w.state === 'auto' ? '' : ' (waiting)')}</small></div>`).join('')
       const gain = p.state === 'design' ? `~${p.nominal} ms hoped` : p.revealed ? `<b class="good">${p.gain} ms</b> proven` : p.testQ < 0 && p.state !== 'test' ? `~${p.nominal} ms <span class="warn">untested</span>` : `~${p.nominal} ms hoped`
-      return `<div class="box proj"><div class="arow"><b>${a.icon} ${esc(p.name)}</b><span>${gain}</span></div>${body}
+      return `<div class="box proj ${p.launch ? 'on' : ''}"><div class="arow"><b>${a.icon} ${esc(p.name)}</b><span>${gain}</span></div>${p.launch ? '<small class="warn">New car: get it on before round 1</small>' : ''}${body}
         <div class="tools">${p.state === 'design' || p.state === 'test' ? `<span class="muted">Parts:</span>${btn(`copies:${p.id}:-1`, '−', 'small')}<b>${p.copies}</b>${btn(`copies:${p.id}:1`, '+', 'small')}` : btn(`copies:${p.id}:1`, '+ spare', 'small')}
         ${p.state === 'design' ? btn(`skiptest:${p.id}`, p.skipTest ? 'Test it' : 'Skip test', 'small') : p.state === 'test' ? btn(`skiptest:${p.id}`, 'Skip test', 'small') : ''}
         ${p.state === 'design' ? btn(`projup:${p.id}`, '↑', 'small', false, 'Design this first') : ''}${btn(`cancel:${p.id}`, 'Cancel', 'small danger')}</div></div>`
@@ -243,7 +268,7 @@ export class UI {
       ${cap !== null ? `<div class="box ${cap < 50000 ? 'warn' : ''}">Budget cap left this season: <b>${fmtMoney(cap)}</b></div>` : ''}
       <h4>In progress</h4>${projs || '<p class="muted">Nothing in the works. Start one below.</p>'}
       <h4>Start an upgrade</h4>${areaRows}
-      <p class="muted">Design → test → build parts → fit. Designers work on the top design first. A lap is won in milliseconds: 100 ms is a good upgrade.</p>
+      <p class="muted">${team.tier(s).kart ? 'Karts are simple: parts are made on the lathe and finishing bench.' : 'Cars need a clean room, autoclave and machines.'} Design → test → build parts → fit. Designers work on the top design first. A lap is won in milliseconds: 100 ms is a good upgrade.</p>
       ${done.length ? `<h4>On the cars</h4>${done.map(p => `<div class="line"><span>${AREA[p.area].icon} ${esc(p.name)}</span><span>${p.gain} ms · car ${p.fitted.map(c => c + 1).sort().join(' & ')}</span></div>`).join('')}` : ''}`
   }
 
@@ -255,12 +280,13 @@ export class UI {
       return `<div class="box"><div class="arow"><b>Car ${c + 1} · ${d ? esc(d.name) : 'no driver'}</b><span>${car.home ? (bayOf(s, c) ? 'In its bay' : '<span class="bad">No bay!</span>') : 'At the circuit'}</span></div>
         ${AREAS.filter(a => team.areaOpen(s, a.id) || a.id === 'aero' || a.id === 'chassis').map(a => `<div class="line"><span>${a.icon} ${a.name}</span><span>${team.carLevel(s, c, a.id)} ms</span></div>`).join('')}
         <div class="line"><span>Reliability</span><span class="${rel < 0.85 ? 'bad' : ''}">${Math.round(rel * 100)}%</span></div>
-        <div class="line"><span>Service</span><span>${car.serviced && car.damage <= 0 ? '<span class="good">Ready</span>' : car.damage > 0 ? `<span class="bad">Damaged: ${car.damage} h repair</span>` : '<span class="warn">Needs its service</span>'}</span></div>
+        <div class="line"><span>Service</span><span>${car.serviced && car.damage <= 0 ? '<span class="good">Ready</span>' : car.damage > 0 ? `<span class="bad">Damaged: ${car.damage} h repair, about ${fmtMoney(car.damage * 1500 * t.money)}</span>` : '<span class="warn">Needs its service</span>'}</span></div>
         ${dv ? `<div class="line"><span>Driver pace</span><span>${Math.round(dv.skill)} ms</span></div><div class="line"><span>Knows the circuit</span><span>${bar(dv.prep, 100)}</span></div><div class="line"><span>Fitness</span><span>${bar(dv.fitness, 100)}</span></div>` : ''}
         ${car.lost.map((l, i) => `<div class="line warn"><span>Lost in crash: ${AREA[l.area].name} part</span>${btn(`rebuild:${c}:${i}`, 'Rebuild', 'small')}</div>`).join('')}
         <div class="tools"><span class="muted">Race plan:</span>${btn(`stops:${c}`, s.strategy.stops[c] === 1 ? 'One stop' : 'Two stops', 'small')}${btn(`push:${c}`, s.strategy.push[c] ? 'Engine: push' : 'Engine: normal', 'small ' + (s.strategy.push[c] ? 'on' : ''), false, 'Push: quicker, more likely to break')}</div></div>`
     }).join('')
-    return `<h3>Cars</h3><!--body-->
+    return `<h3>${t.kart ? 'Karts' : 'Cars'}</h3><!--body-->
+      <div class="box"><div class="line"><span>This season's concept</span><span><b>${team.CONCEPTS[s.concept].name}</b></span></div><small class="muted">${team.CONCEPTS[s.concept].blurb}. Chosen each winter with the new car.</small></div>
       <div class="box"><div class="line"><span>Setup for ${tr ? esc(tr.place) : 'next race'}</span><span>${bar(s.setup, 100)}</span></div>
       <div class="line"><span>Pit stop</span><span><b>${team.pitTime(s).toFixed(2)} s</b> (crew drill ${Math.round(s.pitSkill)}%)</span></div>
       <small class="muted">Setup comes from engineers at telemetry desks; circuit knowledge from the simulator; pit stops from the pit-stop rig. All three fade after each race.</small></div>
@@ -281,6 +307,7 @@ export class UI {
     return `<h3>Staff</h3><!--body-->
       <div class="box"><div class="line"><span>Wages</span><span>${fmtMoney(wages)} a day</span></div><div class="line"><span>Hours</span><span>07:00 – ${endHour(s)}:00</span></div>
       <div class="tools">${btn('crunch', s.crunch ? 'Crunch is ON (to 22:00)' : 'Call a crunch week', 'small ' + (s.crunch ? 'on' : ''), false, 'Work to 22:00 until Saturday: +35% wages, unhappy staff')}</div></div>
+      <small class="muted">People with nothing to do study in a Training Room and gain stars. A Changing Room with lockers lifts everyone's mood.</small>
       <h4>Applicants</h4>${s.applicants.map(a => `<div class="box pick"><div><b><i class="dot" style="background:${ROLE[a.role as RoleId].shirt}"></i>${ROLE[a.role as RoleId].name}</b> ${stars(a.skill)}<small>${esc(a.name)} · ${fmtMoney(a.wage)}/day</small></div>${btn(`hire:${a.id}`, 'Hire', 'small', s.money < a.wage * 3)}</div>`).join('')}
       <h4>Your people</h4>${by}`
   }
@@ -316,7 +343,7 @@ export class UI {
   private pSeason(s: State) {
     const tr = team.nextTrack(s), st = team.standings(s)
     const wtxt = tr ? (['aero', 'chassis', 'power'] as const).map(k => `${AREA[k].icon} ${Math.round(tr.weights[k] * 100)}%`).join(' · ') : ''
-    return `<h3>${team.tier(s).name}</h3><!--body-->
+    return `<h3>${team.tier(s).name}</h3><!--body-->${team.scen(s).promotion && s.tier < TIERS.length ? `<p class="muted">Finish first or second to be promoted to ${TIERS[s.tier].name}.</p>` : ''}
       ${tr ? `<div class="box on"><div class="arow"><b>Round ${s.round + 1}: ${esc(tr.name)}</b><span class="tag">${tr.kind}</span></div><small>What matters here: ${wtxt}</small><small>${s.raceWeekend ? 'The cars are at the circuit. Race on Sunday 14:00.' : `Transporter leaves Friday 18:00. Race in ${team.daysToRace(s)} days.`}</small></div>` : '<div class="box">Season over. The winter break lasts until Monday.</div>'}
       ${s.lastRace ? `<div class="box"><b>Last race: ${esc(trackById(s.lastRace.trackId).place)}</b><small>${s.lastRace.text} · cars finished ${s.lastRace.pos.map(p => p ? 'P' + p : 'DNF').join(' and ')}</small></div>` : ''}
       <h4>Championship</h4><table class="tbl">${st.map((r, i) => `<tr class="${r.player ? 'me' : ''}"><td>${i + 1}</td><td><i class="dot" style="background:${r.color}"></i>${esc(r.name)}</td><td>${r.points}</td></tr>`).join('')}</table>
@@ -388,8 +415,8 @@ export class UI {
         <div class="col">${btn('menu', 'Back to the factory', 'big')}${btn('save', 'Save now', 'big')}${btn('help', 'How to play', 'big')}${btn('quit', 'Save and quit to title', 'big')}</div></div></div>`)
     } else if (g.helpOpen) {
       this.set('modal', `<div class="veil"><div class="dialog wide"><h2>How it works</h2>
-        <div class="cols"><div><h4>The week</h4><p>Monday to Friday you develop the cars. The transporter leaves <b>Friday 18:00</b>; whatever is not on the car stays behind. Sunday is race day.</p>
-        <h4>An upgrade</h4><p><b>Design</b> (designers at CAD desks) → <b>Test</b> (tunnel, rig or dyno; optional but wise) → <b>Build</b> (clean room, autoclave, machines) → <b>Fit</b> (mechanics in the race bay).</p>
+        <div class="cols"><div><h4>The season</h4><p>Each winter you choose a concept and your designers draw a <b>new car</b>: build it and fit it before round 1, then upgrade it race by race. Finish in the top two of a career season to move up a series.</p><h4>The week</h4><p>Monday to Friday you develop the cars. The transporter leaves <b>Friday 18:00</b>; whatever is not on the car stays behind. Sunday is race day.</p>
+        <h4>An upgrade</h4><p><b>Design</b> (designers at CAD desks) → <b>Test</b> (tunnel, rig or dyno; optional but wise) → <b>Build</b> (karts: lathe and finishing bench; cars: clean room, autoclave, machines) → <b>Fit</b> (mechanics in the race bay).</p>
         <h4>Why layout matters</h4><p><b>Noise</b> leaks through walls and pours through doors; designers, engineers and drivers work slowly in a racket. <b>Dust</b> drifts through doorways and ruins carbon parts. <b>Distance</b> is time: everything is carried by hand.</p></div>
         <div><h4>Building</h4><p><b>Rooms</b>: pick a type and drag. Start the drag inside a room of the same type to extend it. <b>Remove</b> tears floor out. <b>Door</b> and <b>Window</b>: click a wall.</p>
         <h4>Controls</h4><p>Drag to move the view · wheel or pinch to zoom · <b>Q/E</b> turn · <b>R</b> rotate an item · <b>Space</b> pause · <b>1 2 3</b> speed · <b>Esc</b> drop the tool · right-click cancels.</p>

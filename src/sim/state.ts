@@ -33,6 +33,7 @@ export interface WorkItem {
   qSum: number; qN: number
   car: number               // target car, -1 = spare
   checked: boolean; flaw: boolean
+  kart?: boolean            // made the simple kart way
 }
 
 export interface Project {
@@ -49,6 +50,7 @@ export interface Project {
   fitted: number[]          // car indexes it is on
   spent: number
   day: number
+  launch?: boolean          // part of this season's new car
 }
 
 export interface FitPart { proj: number; gain: number }   // gain actually delivered by that part
@@ -66,6 +68,7 @@ export interface Car {
 export interface Driver { skill: number; quali: number; crash: number; fee: number; appeal: number; prep: number; fitness: number; age: number }
 
 export interface Agent {
+  xp?: number               // training progress towards the next skill star
   id: number; kind: 'staff' | 'visitor'
   role: RoleId | 'fan'
   name: string; skill: number; wage: number
@@ -102,7 +105,7 @@ export type Act =
   | { t: 'leave' }
   | { t: 'wait'; mins: number; idle?: boolean }
 
-export type WorkKind = 'step' | 'design' | 'fit' | 'service' | 'pit' | 'sim' | 'gym' | 'data' | 'clean' | 'post' | 'comm' | 'stock' | 'look' | 'buy' | 'wc' | 'fitspare'
+export type WorkKind = 'step' | 'design' | 'fit' | 'service' | 'pit' | 'sim' | 'gym' | 'data' | 'clean' | 'post' | 'comm' | 'stock' | 'look' | 'buy' | 'wc' | 'fitspare' | 'train'
 
 export interface SponsorDeal {
   id: number; name: string; color: string; sector: string
@@ -172,6 +175,11 @@ export interface State {
   bestSeasonPoints: number; bestPos: number; lastPos: number
   medals: string[]          // goals achieved
   promoted: number
+  worldTitles?: number
+  land: number              // premises level (index into the scenario's lands)
+  landRect: [number, number, number, number] | null   // x0, z0, x1, z1 you may build on
+  concept: 'balanced' | 'power' | 'downforce' | 'street'   // this season's car philosophy
+  conceptPick: boolean      // the winter choice is waiting
   over: null | 'done' | 'bankrupt'
   brokeDays: number
   pendingRace: PendingRace | null

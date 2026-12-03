@@ -124,6 +124,7 @@ export class Game {
       case 'tech': say(team.buyTech(s, p1)); break
       case 'mat': s.matTarget[p1 as MatId] = clamp(s.matTarget[p1 as MatId] + +p2, 0, 60); break
       case 'loan': team.loan(s, +p1); break
+      case 'buyland': say(team.buyLand(s)); break
       case 'wall': say(setWall(s, +p1, p2)); recalcEnv(s, false); break
       case 'move': this.setTool({ kind: 'move', moveId: +p1, item: s.items[+p1]?.def, rot: s.items[+p1]?.rot ?? 0 }); break
       case 'sell': removeItem(s, +p1); this.stage.selItem = 0; this.tab = ''; recalcEnv(s, false); break

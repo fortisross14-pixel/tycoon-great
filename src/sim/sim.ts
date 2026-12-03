@@ -1,4 +1,4 @@
-import { AREA, ITEM, ROLE, ROOM, type MatId, type StationKind, type StepDef } from '../data'
+import { AREA, ITEM, KPROTO, ROLE, ROOM, type MatId, type StationKind, type StepDef } from '../data'
 import { dustLoss, focus, recalcEnv, viewpoints } from './env'
 import { findPath, gateTile, itemCentre, useTiles } from './plan'
 import { clamp, day, dow, earn, hour, idx, log, pay, rnd, rr, type Act, type Agent, type Item, type State, type WorkItem, type WorkKind } from './state'
@@ -12,9 +12,9 @@ import * as team from './team'
 export const DT = 0.25
 export const WORK_START = 7, WORK_END = 19, CRUNCH_END = 22
 const WALK = 0.3            // tiles per game minute
-const TIER_SPEED = [1, 1, 1.45, 1.9]
+const TIER_SPEED = [0.7, 1, 1.45, 1.9]
 
-export const stepsOf = (wi: WorkItem): StepDef[] => wi.kind === 'proto' ? AREA[wi.area].proto : AREA[wi.area].part
+export const stepsOf = (wi: WorkItem): StepDef[] => wi.kind === 'proto' ? (wi.kart ? KPROTO : AREA[wi.area].proto) : wi.kart ? AREA[wi.area].kpart : AREA[wi.area].part
 export const stationItems = (s: State, kind: StationKind): Item[] => Object.values(s.items).filter(i => ITEM[i.def].station === kind)
 export const staffed = (s: State, it: Item): boolean => it.user > 0 && it.run > 0
 export const isNight = (s: State): boolean => !s.agents.some(a => a.onsite)
@@ -138,7 +138,8 @@ function mechanicJob(s: State, a: Agent): Act[] | null {
     const car = s.cars[c], bay = bayOf(s, c)
     if (!car.home || !bay || bay.user || (car.serviced && car.damage <= 0)) continue
     bay.user = a.id
-    return [{ t: 'go', item: bay.id }, { t: 'work', item: bay.id, mins: (car.serviced ? 0 : 180) + car.damage * 60, what: 'service' }]
+    const jig = Object.values(s.items).some(i => i.def === 'jig')
+    return [{ t: 'go', item: bay.id }, { t: 'work', item: bay.id, mins: (car.serviced ? 0 : team.tier(s).kart ? 90 : 180) + car.damage * (jig ? 30 : 60), what: 'service' }]
   }
   // 3. pit-stop practice
   if (s.pitSkill < 99) {
@@ -184,6 +185,17 @@ const HOME: Record<string, string[]> = {
   designer: ['design'], engineer: ['raceeng', 'tunnel', 'test', 'design'], technician: ['clean', 'model', 'engine'], machinist: ['machine'], mechanic: ['bay'],
   runner: ['stores', 'bay'], cleaner: ['staff'], host: ['reception', 'shop', 'lounge'], marketer: ['commercial'], driver: ['sim', 'gym', 'staff'],
 }
+/** nothing to do: learn something */
+function trainJob(s: State, a: Agent): Act[] | null {
+  if (a.role === 'driver' || a.skill >= 5) return null
+  const h = hour(s)
+  if (h >= endHour(s) - 1 || h < WORK_START) return null
+  const it = nearest(a, stationItems(s, 'train').filter(i => !i.user))
+  if (!it) return null
+  it.user = a.id
+  return [{ t: 'go', item: it.id }, { t: 'work', item: it.id, mins: 60, what: 'train' }]
+}
+
 /** nothing to do: drift to where this trade belongs and hang about */
 function idleActs(s: State, a: Agent): Act[] {
   const here = s.tile[agentTile(s, a)]
@@ -210,7 +222,7 @@ function findJob(s: State, a: Agent): Act[] | null {
     case 'engineer': return stepJob(s, a) ?? (s.setup < 100 && !s.raceWeekend ? postJob(s, a, ['data'], 'data', 120) : null)
     case 'technician': return stepJob(s, a) ?? haulJob(s, a)
     case 'machinist': return stepJob(s, a) ?? haulJob(s, a)
-    case 'mechanic': return mechanicJob(s, a) ?? haulJob(s, a)
+    case 'mechanic': return mechanicJob(s, a) ?? stepJob(s, a) ?? haulJob(s, a)
     case 'runner': return haulJob(s, a)
     case 'cleaner': return cleanJob(s, a)
     case 'host': return h >= 9 && h < 17.5 ? postJob(s, a, ['recdesk', 'till', 'bar'], 'post', 180) : null
@@ -302,6 +314,11 @@ function finishWork(s: State, a: Agent, c: Extract<Act, { t: 'work' }>) {
     case 'pit': s.pitSkill = clamp(s.pitSkill + (2.4 + 0.6 * a.skill) * (1 - s.pitSkill / 112), 0, 100); break
     case 'sim': { const t = ITEM[it.def].tier ?? 1; a.drv!.prep = clamp(a.drv!.prep + 22 * t * focus(s, it.room), 0, 100); a.drv!.skill += 0.4; break }
     case 'gym': a.drv!.fitness = clamp(a.drv!.fitness + 9 * (ITEM[it.def].tier ?? 1), 0, 100); break
+    case 'train': {
+      a.xp = (a.xp ?? 0) + 3 * focus(s, it.room) * boostOf(s, it)
+      if (a.skill < 5 && a.xp >= 100 * a.skill) { a.xp = 0; a.skill++; a.wage = Math.round(a.wage * 1.08 / 5) * 5; a.mood = clamp(a.mood + 10, 0, 100); log(s, `${a.name} (${ROLE[a.role as string].name}) has trained up to ${a.skill} stars.`, 'good') }
+      break
+    }
     case 'data': s.setup = clamp(s.setup + (9 + 3 * a.skill) * focus(s, it.room), 0, 100); break
     case 'clean': { const r = s.rooms[c.item]; if (r) r.dirt = Math.max(0, r.dirt - 55 - a.skill * 9) ; break }
     default: break
@@ -358,7 +375,7 @@ function stepAgent(s: State, a: Agent, dt: number) {
     if (a.think > 0) return
     a.think = 2 + rnd(s) * 1.5
     if (a.kind === 'visitor') { a.acts = [{ t: 'leave' }]; a.ai = 0; a.pv = -1; return }
-    const j = findJob(s, a) ?? idleActs(s, a)
+    const j = findJob(s, a) ?? trainJob(s, a) ?? idleActs(s, a)
     a.acts = j; a.ai = 0; a.pv = -1
     return
   }

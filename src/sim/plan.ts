@@ -41,6 +41,7 @@ export function isWallEdge(s: State, k: string): boolean {
   return a !== b
 }
 export const buildable = (s: State, x: number, z: number) => inB(s, x, z) && z < s.d - 2 && x >= 1 && x < s.w - 1 && z >= 1 && !s.rock[idx(s, x, z)]
+  && (!s.landRect || (x >= s.landRect[0] && x <= s.landRect[2] && z >= s.landRect[1] && z <= s.landRect[3]))
 
 export function footprint(def: ItemDef, rot: number): [number, number] {
   return rot % 2 ? [def.d, def.w] : [def.w, def.d]
