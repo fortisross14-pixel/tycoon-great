@@ -48,7 +48,7 @@ describe('layouts', () => {
 
 describe('a season in the lock-up', () => {
   it('designs, builds and fits upgrades, and races', () => {
-    const s = team.newGame('arches', 42)
+    const s = team.newGame('arches', 42); s.autoFit = true
     bot(s)
     s.money += 300000
     expect(team.startProject(s, 'aero', 'M')).toBeNull()
@@ -71,7 +71,7 @@ describe('a season in the lock-up', () => {
 
 describe('open doors', () => {
   it('visitors come, look, spend and rate the tour', () => {
-    const s = team.newGame('opendoors', 5)
+    const s = team.newGame('opendoors', 5); s.autoFit = true
     const PUB: Layout = {
       rooms: [['reception', 4, 13, 5, 4], ['hall', 9, 13, 3, 4], ['trophy', 4, 17, 5, 3], ['shop', 9, 17, 5, 3]],
       doors: [[6, 16, 'S'], [8, 14, 'E'], [6, 19, 'S'], [10, 16, 'S'], [8, 18, 'E']],

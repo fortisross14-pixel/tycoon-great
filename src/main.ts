@@ -7,11 +7,11 @@ import { buildRoom, canPlace, edgeKey, eraseTiles, footprint, isWallEdge, moveIt
 import { isNight, step } from './sim/sim'
 import { clamp, day, idx, inB, type State } from './sim/state'
 import * as team from './sim/team'
-import { UI } from './ui/ui'
+import { MENUS, UI, guideSteps } from './ui/ui'
 import { Stage, type Overlay } from './view/stage'
 
 export interface Tool { kind: 'none' | 'room' | 'erase' | 'door' | 'window' | 'item' | 'move'; room?: RoomTypeId; item?: string; rot: number; moveId?: number }
-const SAVE = 'apexworks.save.v1', MEDALS = 'apexworks.medals.v1', PREFS = 'apexworks.prefs.v1'
+const SAVE = 'apexworks.save.v3', MEDALS = 'apexworks.medals.v1', PREFS = 'apexworks.prefs.v1'
 
 export class Game {
   s: State | null = null
@@ -21,6 +21,8 @@ export class Game {
   tab = 'goals'
   itemCat = 'bay'
   staffOpen = ''
+  private lastPage: Record<string, string> = {}
+  private partDrag: { wi: number; sx: number; sy: number; moved: boolean; ghost: HTMLElement | null; el: HTMLElement } | null = null
   menuOpen = false; helpOpen = false; briefOpen = false
   medals: Record<string, string[]> = {}
   teamName = 'Apex Works'; teamColor = '#ff5a36'
@@ -51,7 +53,7 @@ export class Game {
     this.s = s
     this.stage.setState(s)
     recalcEnv(s, false)
-    this.tool = { kind: 'none', rot: 0 }; this.tab = 'goals'; this.lastDay = day(s); this.raceOpen = false
+    this.tool = { kind: 'none', rot: 0 }; this.tab = guideSteps(s) ? '' : 'goals'; this.lastDay = day(s); this.raceOpen = false
   }
   private syncMedals() {
     const s = this.s; if (!s) return
@@ -96,7 +98,21 @@ export class Game {
       case 'overlay': this.stage.overlay = this.stage.overlay === p1 ? 'none' : p1 as Overlay; break
       case 'walls': this.stage.wallsUp = !this.stage.wallsUp; break
       case 'rotcam': this.stage.rotate(1); break
-      case 'tab': this.tab = this.tab === p1 ? '' : p1; break
+      case 'tab': this.tab = this.tab === p1 ? '' : p1; this.remember(); break
+      case 'page': this.tab = p1; this.remember(); break
+      case 'menu2': {
+        const m = MENUS.find(x => x.id === p1)!
+        const open = m.pages.some(pg => pg[0] === this.tab)
+        this.tab = open ? '' : this.lastPage[p1] ?? m.pages[0][0]
+        if (this.tab && this.tool.kind !== 'none') this.setTool({ kind: 'none', rot: 0 })
+        break
+      }
+      case 'gitem': this.itemCat = ITEM[p1].rooms[0]; this.setTool({ kind: 'item', item: p1, rot: 0 }); this.tab = ''; break
+      case 'groom': this.setTool({ kind: 'room', room: p1 as RoomTypeId, rot: 0 }); this.tab = ''; break
+      case 'enter': { const e = team.enterSeries(s); say(e); break }
+      case 'assign': say(team.assignPart(s, +p1, +p2)); break
+      case 'supplier': say(team.outsource(s, +p1)); break
+      case 'autofit': s.autoFit = !s.autoFit; if (s.autoFit) team.autoAssign(s); break
       case 'alerts': this.tab = 'alerts'; break
       case 'speed': if (p1 === '0') s.paused = !s.paused; else { s.paused = false; s.speed = +p1 } break
       case 'menu': this.menuOpen = !this.menuOpen; break
@@ -129,6 +145,54 @@ export class Game {
       case 'move': this.setTool({ kind: 'move', moveId: +p1, item: s.items[+p1]?.def, rot: s.items[+p1]?.rot ?? 0 }); break
       case 'sell': removeItem(s, +p1); this.stage.selItem = 0; this.tab = ''; recalcEnv(s, false); break
     }
+  }
+
+  private remember() { const m = MENUS.find(x => x.pages.some(pg => pg[0] === this.tab)); if (m) this.lastPage[m.id] = this.tab }
+
+  /* ---------- dragging a finished part onto a car ---------- */
+  private bindParts() {
+    const root = this.ui.el('labels')
+    root.addEventListener('pointerdown', e => {
+      const el = (e.target as HTMLElement).closest('.partbub') as HTMLElement | null
+      if (!el || !this.s) return
+      e.preventDefault(); e.stopPropagation()
+      el.setPointerCapture(e.pointerId)
+      this.partDrag = { wi: +el.dataset.wi!, sx: e.clientX, sy: e.clientY, moved: false, ghost: null, el }
+    })
+    root.addEventListener('pointermove', e => {
+      const d = this.partDrag, s = this.s
+      if (!d || !s) return
+      if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) {
+        d.moved = true
+        const wi = s.wis[d.wi]
+        this.stage.dropCars = wi ? team.carsWanting(s, wi.proj) : []
+        d.ghost = d.el.cloneNode(true) as HTMLElement
+        d.ghost.className = 'partbub ghost'
+        d.ghost.style.transform = ''
+        document.body.appendChild(d.ghost)
+        d.el.classList.add('lifted')
+      }
+      if (d.ghost) { d.ghost.style.left = e.clientX + 'px'; d.ghost.style.top = e.clientY + 'px' }
+    })
+    const end = (e: PointerEvent, drop: boolean) => {
+      const d = this.partDrag, s = this.s
+      if (!d) return
+      this.partDrag = null
+      d.ghost?.remove(); d.el.classList.remove('lifted')
+      const among = this.stage.dropCars
+      this.stage.dropCars = []
+      if (!s) return
+      if (!d.moved) { this.tab = 'cars'; this.remember() }
+      else if (drop) {
+        const pt = this.stage.pick(e.clientX, e.clientY)
+        const car = pt ? this.stage.carNear(pt.x, pt.z, among) : -1
+        if (car < 0) this.ui.toast(among.length ? 'Drop it on a car in its bay.' : 'No car can take this part right now.', 'bad')
+        else { const err = team.assignPart(s, d.wi, car); if (err) this.ui.toast(err, 'bad'); else this.ui.toast('A mechanic will fit it.', 'good') }
+      }
+      this.ui.render()
+    }
+    root.addEventListener('pointerup', e => end(e, true))
+    root.addEventListener('pointercancel', e => end(e, false))
   }
 
   setTool(t: Tool) {
@@ -205,6 +269,7 @@ export class Game {
 
   private bind() {
     const cv = this.stage.canvas
+    this.bindParts()
     window.addEventListener('resize', () => this.stage.resize())
     cv.addEventListener('contextmenu', e => e.preventDefault())
     cv.addEventListener('wheel', e => { e.preventDefault(); this.stage.zoomBy(e.deltaY > 0 ? 1.12 : 0.89) }, { passive: false })

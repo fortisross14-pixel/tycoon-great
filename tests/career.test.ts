@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TIERS, type Layout } from '../src/data'
-import { applyLayout } from '../src/sim/plan'
+import { applyLayout, removeItem } from '../src/sim/plan'
 import { step } from '../src/sim/sim'
 import * as team from '../src/sim/team'
 import { day, type State } from '../src/sim/state'
@@ -9,7 +9,19 @@ import { day, type State } from '../src/sim/state'
    hires, keeps upgrades flowing and signs sponsors. Used to check the ladder is climbable
    but not a walkover. Coordinates are relative to the garage origin (16,18). */
 const OX = 16, OZ = 18
-const KSHOP: Layout = { rooms: [['machine', 13, 5, 3, 7]], doors: [[13, 9, 'W']], items: [['lathe', 14, 5, 1], ['trim', 14, 8, 1], ['testbench', 14, 10, 1]] }
+// the empty lot is rel x 0..15, z 0..11
+const START: Layout = {
+  rooms: [['bay', 0, 5, 8, 7], ['design', 8, 4, 5, 4]],
+  doors: [[3, 11, 'S'], [7, 6, 'E']],
+  items: [['kartstand', 1, 6, 0], ['kartstand', 4, 6, 0], ['workbench', 1, 9, 0], ['drawdesk', 10, 4, 0]],
+}
+const REST: Layout = {
+  rooms: [['staff', 0, 1, 5, 4], ['wc', 5, 2, 3, 3]],
+  doors: [[2, 5, 'N'], [6, 5, 'N']],
+  items: [['canteen', 1, 2, 0], ['coffee', 0, 1, 0], ['toilet', 5, 2, 0], ['sink', 7, 2, 0]],
+}
+const TOOLS: Layout = { rooms: [], doors: [], items: [['lathe', 5, 9, 0], ['toolchest', 0, 5, 0], ['cad', 12, 6, 1]] }
+const KSHOP: Layout = { rooms: [['machine', 13, 5, 3, 7]], doors: [[13, 9, 'W']], items: [['testbench', 14, 10, 1]] }
 // trading-estate unit: rel x -5..20, z -6..11
 const UNIT: Layout = {
   rooms: [['training', -5, 7, 5, 5], ['locker', -5, 2, 5, 5], ['raceeng', 0, -5, 6, 5], ['bay', 7, -5, 5, 5]],
@@ -19,9 +31,9 @@ const UNIT: Layout = {
 
 // race works: a small car factory to the right of the kart shop
 const CARSHOP: Layout = {
-  rooms: [['machine', 17, 3, 7, 8, 'block'], ['clean', 17, -3, 6, 5]],
-  doors: [[17, 6, 'W'], [17, -1, 'W']],
-  items: [['cnc', 18, 3, 0], ['autoclave', 21, 3, 0], ['trim', 18, 9, 2], ['extractor', 23, 9, 0], ['layup', 18, -3, 0], ['layup', 21, -3, 0], ['hepa', 22, 1, 0]],
+  rooms: [['machine', 17, 3, 7, 8, 'block'], ['clean', 17, -3, 6, 5], ['stores', 8, 8, 4, 4]],
+  doors: [[17, 6, 'W'], [17, -1, 'W'], [7, 9, 'E']],
+  items: [['cnc', 18, 3, 0], ['autoclave', 21, 3, 0], ['trim', 18, 9, 2], ['extractor', 23, 9, 0], ['layup', 18, -3, 0], ['layup', 21, -3, 0], ['hepa', 22, 1, 0], ['matrack', 8, 11, 0], ['partsrack', 10, 11, 0]],
 }
 
 function raceLine(s: State): string {
@@ -45,24 +57,47 @@ function hireUpTo(s: State, role: 'designer' | 'engineer' | 'technician' | 'mach
   }
 }
 
-interface Bot { shop: boolean; unit: boolean; works: boolean }
+interface Bot { start: boolean; rest: boolean; tools: boolean; shop: boolean; unit: boolean; works: boolean; bays: boolean; notes: string[] }
 function manage(s: State, b: Bot) {
   const m = team.tier(s).money
   for (const o of [...s.offers]) team.signSponsor(s, o.id)
-  if (!b.shop && tryLayout(s, KSHOP, 26000)) b.shop = true
+  s.autoFit = true
+  if (!b.start && tryLayout(s, START, 7000)) b.start = true
+  hireUpTo(s, 'designer', 1); hireUpTo(s, 'mechanic', 1)
+  if (!s.entered) {
+    const car = s.cars[0]
+    if (car.built && !car.driver) {
+      b.notes.push(`day ${day(s)}: kart built, worth ${team.carLevel(s, 0, 'chassis')} ms`)
+      const best = [...s.driverMarket].filter(d => d.drv!.fee * 12 < s.money).sort((x, y) => y.drv!.skill - x.drv!.skill)[0]
+      if (best) team.hireDriver(s, best.id, 0)
+    }
+    if (car.built && car.driver && !team.enterSeries(s)) b.notes.push(`day ${day(s)}: entered with $${Math.round(s.money / 1000)}k`)
+    return
+  }
+  if (!b.rest && s.money > 12000 && tryLayout(s, REST, 6000)) b.rest = true
+  if (b.rest && !b.tools && s.money > 26000 && tryLayout(s, TOOLS, 13000)) b.tools = true
+  if (b.tools && !b.shop && s.money > 30000 && tryLayout(s, KSHOP, 9000)) b.shop = true
   if (b.shop && !b.unit && s.money > 75000 && !team.buyLand(s)) { if (tryLayout(s, UNIT, 40000)) b.unit = true }
   if (b.unit && !b.works && s.tier >= 3 && s.money > 520000 && !team.buyLand(s)) { if (tryLayout(s, CARSHOP, 150000)) b.works = true }
+  if (s.tier >= 3 && !b.bays && s.money > 20000) {
+    // racing cars do not fit on kart stands: clear the garage and put proper bays in
+    for (const it of Object.values(s.items)) if (['kartstand', 'workbench', 'lathe'].includes(it.def)) removeItem(s, it.id)
+    if (tryLayout(s, { rooms: [], doors: [], items: [['carbay', 1, 6, 0], ['carbay', 4, 6, 0]] }, 10000)) b.bays = true
+  }
+  // no car factory yet: buy the season's car from a supplier rather than race last year's
+  if (s.tier >= 3 && !b.works) for (const p of s.projects) if (p.state === 'build' && p.launch && s.money > 60000 * m) team.outsource(s, p.id)
   if (b.works) { hireUpTo(s, 'technician', 2); hireUpTo(s, 'runner', 1); hireUpTo(s, 'cleaner', 1); hireUpTo(s, 'designer', 3) }
-  hireUpTo(s, 'mechanic', b.unit ? 3 : 2)
-  if (b.unit) { hireUpTo(s, 'designer', 2); hireUpTo(s, 'machinist', 2) }
+  hireUpTo(s, 'mechanic', b.unit ? 3 : b.rest ? 2 : 1)
+  if (b.unit) hireUpTo(s, 'designer', 2)
+  if (b.works) hireUpTo(s, 'machinist', 2)
   const eng = team.tier(s).engine
   if (!s.raceWeekend) { if (s.money > eng[2].fee * 30) s.engine = 2; else if (s.money > eng[1].fee * 25) s.engine = Math.max(s.engine, 1) }
-  for (let c = 0; c < 2; c++) {
+  for (let c = 0; c < s.cars.length; c++) {
     const cur = team.driverOf(s, c)?.drv?.skill ?? 0
     const best = [...s.driverMarket].sort((x, y) => y.drv!.skill - x.drv!.skill)[0]
     if (best && best.drv!.skill > cur + 45 && s.money > best.drv!.fee * 14 + 30000 * m) team.hireDriver(s, best.id, c)
   }
-  if (b.shop) {
+  {
     const open = s.projects.filter(p => p.state !== 'done')
     if (open.filter(p => p.state === 'design').length < 1 && open.length < 4) {
       const areas = (['chassis', 'aero', 'power'] as const).filter(a => team.areaOpen(s, a))
@@ -73,9 +108,9 @@ function manage(s: State, b: Bot) {
   }
 }
 
-function playSeasons(seed: number, seasons: number): { s: State; lines: string[] } {
+export function playSeasons(seed: number, seasons: number): { s: State; lines: string[] } {
   const s = team.newGame('career', seed)
-  const b: Bot = { shop: false, unit: false, works: false }
+  const b: Bot = { start: false, rest: false, tools: false, shop: false, unit: false, works: false, bays: false, notes: [] }
   const lines: string[] = []
   let guard = 0, lastDay = -1
   while (s.season <= seasons && guard++ < 4e7 && s.over !== 'bankrupt') {
@@ -87,7 +122,8 @@ function playSeasons(seed: number, seasons: number): { s: State; lines: string[]
       if (s.event.id === 'season') lines.push(`  -> end S${s.season - 1}: ${s.event.title} | money $${Math.round(s.money / 1000)}k tier ${s.tier} staff ${s.agents.length} fans ${s.fans}`)
       team.resolveEvent(s, s.event.options.length - 1)
     }
-    if (day(s) !== lastDay) { lastDay = day(s); manage(s, b) }
+    if (day(s) !== lastDay) { lastDay = day(s); manage(s, b); while (b.notes.length) lines.push(b.notes.shift()!) }
+    if (!s.entered && day(s) > 60) break
     step(s)
   }
   return { s, lines }
@@ -95,7 +131,7 @@ function playSeasons(seed: number, seasons: number): { s: State; lines: string[]
 
 describe('career balance', () => {
   for (const seed of [11, 23, 37]) it(`seed ${seed}: a competent player climbs out of karts`, () => {
-    const { s, lines } = playSeasons(seed, 7)
+    const { s, lines } = playSeasons(seed, 9)
     console.log(`\n=== seed ${seed} ===\n` + lines.join('\n'))
     console.log('week', JSON.stringify(s.finLast), 'skills', s.agents.filter(a => a.kind === 'staff').map(a => a.role[0] + a.skill).join(' '))
     expect(s.over).not.toBe('bankrupt')

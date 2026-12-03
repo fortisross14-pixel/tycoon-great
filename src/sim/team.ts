@@ -3,9 +3,9 @@ import { simulateRace } from '../race/race'
 import { TRACKS, trackById } from '../race/tracks'
 import type { Entrant } from '../race/types'
 import { viewpoints } from './env'
-import { applyLayout, refreshRooms } from './plan'
+import { applyLayout, assignBays, refreshRooms } from './plan'
 import { abortJob, arrive, bayOf, endHour, staffed, stationItems, stepsOf, WORK_START } from './sim'
-import { clamp, day, dow, earn, emptyFin, hour, log, pay, pick, ri, rnd, rr, type Act, type Agent, type Alert, type Car, type Project, type SponsorDeal, type State, type WorkItem } from './state'
+import { clamp, day, dow, earn, emptyFin, fx, hour, log, pay, pick, ri, rnd, rr, type Act, type Item, type Agent, type Alert, type Car, type Project, type SponsorDeal, type State, type WorkItem } from './state'
 
 /* ============================================================
    The team: cars, upgrades, race weekends, money, sponsors,
@@ -37,13 +37,10 @@ function makeDriver(s: State, t: number, q: number): Agent {
   return a
 }
 export function refreshApplicants(s: State) {
-  const roles: RoleId[] = ['designer', 'engineer', 'technician', 'machinist', 'mechanic', 'runner', 'cleaner', 'host', 'marketer']
-  s.applicants = s.applicants.filter(() => rnd(s) < 0.5)
-  const top = clamp(scen(s).staffSkill + 1 + (s.fans > 20000 ? 1 : 0), 2, 5)
-  while (s.applicants.length < 9) {
-    const role = s.applicants.length < roles.length ? roles.find(r => !s.applicants.some(a => a.role === r)) ?? pick(s, roles) : pick(s, roles)
-    s.applicants.push(makeAgent(s, role, clamp(ri(s, 1, top), 1, 5)))
-  }
+  const quota: [RoleId, number][] = [['designer', 2], ['mechanic', 2], ['engineer', 2], ['technician', 1], ['machinist', 1], ['runner', 1], ['cleaner', 1], ['host', 1], ['marketer', 1]]
+  s.applicants = s.applicants.filter(() => rnd(s) < 0.6)
+  const top = clamp(scen(s).staffSkill + (s.tier >= 3 ? 1 : 0) + (s.tier >= 5 ? 1 : 0) + (s.fans > 20000 ? 1 : 0), 2, 5)
+  for (const [role, n] of quota) while (s.applicants.filter(a => a.role === role).length < n) s.applicants.push(makeAgent(s, role, clamp(ri(s, 1, top), 1, 5)))
 }
 export function refreshDrivers(s: State) {
   s.driverMarket = [0, 1, 2].map(() => makeDriver(s, s.tier, rnd(s)))
@@ -71,7 +68,7 @@ export function fire(s: State, id: number) {
 }
 export function hireDriver(s: State, id: number, seat: number): string | null {
   const d = s.driverMarket.find(a => a.id === id)
-  if (!d) return 'Gone'
+  if (!d || !s.cars[seat]) return 'Gone'
   const fee = d.drv!.fee * 2
   if (s.money < fee) return 'Not enough money for the signing fee'
   pay(s, fee, 'race')
@@ -105,7 +102,25 @@ export function buyLand(s: State): string | null {
 }
 export const roundsOf = (s: State) => scen(s).roundsByTier?.[s.tier - 1] ?? scen(s).rounds
 /** days of winter before the first race week */
-export const preSeason = (s: State) => s.season === 1 ? (scen(s).pre ?? 7) : 14
+export const preSeason = (s: State) => s.season === 1 ? (scen(s).pre ?? 7) : s.promotedAt === s.season ? 21 : 14
+
+function addCar(s: State, base: Record<AreaId, number>, built: boolean) {
+  s.cars.push({ base: { ...base }, fits: { aero: [], chassis: [], power: [], systems: [] }, home: true, serviced: true, damage: 0, flaws: 0, driver: 0, lost: [], built })
+  s.strategy.stops.push(1); s.strategy.push.push(false)
+}
+/** pay the fee and join the series: the first race is the Sunday of next week */
+export function enterSeries(s: State): string | null {
+  if (s.entered) return 'Already entered'
+  if (!s.cars.some(c => c.built)) return 'Build a kart first'
+  if (!s.cars.some(c => c.built && c.driver)) return 'Hire a driver first'
+  const fee = tier(s).entry
+  if (s.money < fee) return 'Not enough money for the entry fee'
+  pay(s, fee, 'race')
+  s.entered = true
+  s.seasonStart = day(s) - dow(s)
+  log(s, `${s.teamName} has entered the ${tier(s).name}. First race a week on Sunday.`, 'good')
+  return null
+}
 
 /* --- new game ------------------------------------------------------ */
 function initRivals(s: State, carry: Record<string, number> = {}) {
@@ -141,25 +156,27 @@ export function newGame(scenarioId: string, seed = 12345, teamName = 'Apex Works
     points: 0, wins: 0, podiums: 0, winsSeason: 0, rivals: [], engine: sc.engine,
     teamName, color, color2, fans: sc.fans, trophies: 0, titles: 0,
     sponsors: [], offers: [], leads: 0, applicants: [], driverMarket: [], seasonStart: 0, boundaryPeak: 0, raceWeekend: false,
-    pitSkill: 20, setup: 0, lastPit: 0, strategy: { stops: [1, 1], push: [false, false] }, crunch: false,
+    pitSkill: 20, setup: 0, lastPit: 0, strategy: { stops: [], push: [] }, crunch: false,
     tourPrice: 15, toursOpen: true, visitorsToday: 0, visitorsWeek: 0, visitorsBestWeek: 0, tourRating: 0, tourN: 0,
     noiseBoundary: 40, quietWeeks: 0, finedThisWeek: false, capSpent: 0,
     bestSeasonPoints: 0, bestPos: 99, lastPos: 0, medals: [], promoted: sc.tier, over: null, brokeDays: 0,
+    entered: !sc.fromScratch, autoFit: false, fx: [], fxId: 0,
     land: 0, landRect: null, concept: 'balanced', conceptPick: false,
     pendingRace: null, lastRace: null, event: null, eventCool: 5, eventsSeen: [], alerts: [], log: [], hist: [], designBoost: 0, hints: [],
   }
   for (const [x, z, w, d] of sc.rocks ?? []) for (let dz = 0; dz < d; dz++) for (let dx = 0; dx < w; dx++) s.rock[(z + dz) * sc.w + x + dx] = 1
-  for (let c = 0; c < 2; c++) s.cars.push({ base: { ...sc.car }, fits: { aero: [], chassis: [], power: [], systems: [] }, home: true, serviced: true, damage: 0, flaws: 0, driver: 0, lost: [] })
+  for (let c = 0; c < tier(s).cars; c++) addCar(s, sc.car, !sc.fromScratch)
   if (sc.lands) s.landRect = landRect(s, sc.lands[0])
   if (sc.layout) { const errs = applyLayout(s, sc.layout, sc.layoutAt?.[0] ?? 1, sc.layoutAt?.[1] ?? 2); if (errs.length) console.warn('layout', errs) }
   refreshRooms(s)
   for (const role of Object.keys(sc.staff) as RoleId[]) for (let i = 0; i < sc.staff[role]!; i++) s.agents.push(makeAgent(s, role, clamp(sc.staffSkill + ri(s, -1, 0), 1, 5)))
-  for (let c = 0; c < 2; c++) { const d = makeDriver(s, s.tier, 0.25 + rnd(s) * 0.35); s.agents.push(d); s.cars[c].driver = d.id }
+  if (!sc.fromScratch) for (let c = 0; c < s.cars.length; c++) { const d = makeDriver(s, s.tier, 0.25 + rnd(s) * 0.35); s.agents.push(d); s.cars[c].driver = d.id }
   initRivals(s)
   newCalendar(s, roundsOf(s))
   refreshApplicants(s); refreshDrivers(s)
-  if (AREAS.every(a => !sc.car[a.id])) launchProjects(s, { aero: 0, chassis: 0, power: 0, systems: 0 })
-  s.sponsors.push({ id: s.nextId++, name: 'Local Garage Co.', color: '#8d99a8', sector: 'Motor trade', slot: 'supplier', perRace: Math.round(5000 * tier(s).money), bonus: 0, races: roundsOf(s), want: { kind: 'none' }, happy: 70 })
+  if (sc.fromScratch) firstKart(s)
+  else if (AREAS.every(a => !sc.car[a.id])) launchProjects(s, { aero: 0, chassis: 0, power: 0, systems: 0 })
+  if (!sc.fromScratch) s.sponsors.push({ id: s.nextId++, name: 'Local Garage Co.', color: '#8d99a8', sector: 'Motor trade', slot: 'supplier', perRace: Math.round(5000 * tier(s).money), bonus: 0, races: roundsOf(s), want: { kind: 'none' }, happy: 70 })
   for (let i = 0; i < 3; i++) s.offers.push(genOffer(s, 1))
   log(s, sc.intro, 'info')
   return s
@@ -172,7 +189,7 @@ export function carLevel(s: State, c: number, a: AreaId): number {
   for (const f of car.fits[a]) v += f.gain
   return v
 }
-export const bestLevel = (s: State, a: AreaId) => Math.max(carLevel(s, 0, a), carLevel(s, 1, a))
+export const bestLevel = (s: State, a: AreaId) => Math.max(...s.cars.map((_, c) => carLevel(s, c, a)))
 export const gainedLevel = (s: State, a: AreaId) => Math.max(...s.cars.map(c => c.fits[a].reduce((t, f) => t + f.gain, 0)))
 export const pitTime = (s: State) => +(4.9 - 2.5 * s.pitSkill / 100 - (stationItems(s, 'pit').length ? 0 : 0) - (Object.values(s.items).some(i => i.def === 'opswall') ? 0.2 : 0)).toFixed(2)
 
@@ -208,66 +225,121 @@ export function projectCost(s: State, size: 'S' | 'M' | 'L') { return Math.round
 export function capLeft(s: State): number | null { const c = scen(s).budgetCap; return c ? c - s.capSpent : null }
 function spendDev(s: State, n: number) { pay(s, n, 'dev'); s.capSpent += n }
 
+/** chance that one design point lands: the engineer, the desk, the room */
+export function designChance(s: State, a: Agent | null, desk: Item | null): number {
+  if (!a || !desk) return 0.6
+  const tools = ITEM[desk.def].tier ?? 1
+  const board = Object.values(s.items).some(i => i.room === desk.room && i.def === 'whiteboard') ? 0.05 : 0
+  const r = s.rooms[desk.room]
+  const calm = r ? clamp(1 - Math.max(0, r.noise - 58) * 0.02, 0.5, 1) : 1
+  return clamp((0.2 + 0.11 * a.skill + 0.13 * tools + board + (a.mood - 60) * 0.002) * calm, 0.08, 0.96)
+}
+function blankProject(s: State, area: AreaId, size: 'S' | 'M' | 'L', name: string, need: number, nominal: number, bub: number, spent: number): Project {
+  return { id: s.nextId++, area, size, name, state: 'design', pts: 0, need, nominal, skipTest: false, testQ: -1, gain: 0, revealed: true, copies: s.cars.length, made: 0, fitted: [], spent, day: day(s), d: 0, dMax: bub, dRolled: 0 }
+}
 export function startProject(s: State, area: AreaId, size: 'S' | 'M' | 'L'): string | null {
   const z = SIZES.find(x => x.id === size)!
   const cost = projectCost(s, size)
+  if (!s.cars.some(c => c.built)) return 'Build your first kart before improving it'
   if (!areaOpen(s, area)) return 'Not unlocked yet'
   if (s.projects.filter(p => p.state !== 'done').length >= 6) return 'Six projects at once is the limit'
   if (s.money < cost) return 'Not enough money'
   const cap = capLeft(s); if (cap !== null && cap < cost) return 'Over the budget cap'
-  const n = s.projects.filter(p => p.area === area).length
-  const nominal = Math.round(z.gain * Math.pow(0.94, n) * rr(s, 0.92, 1.08))
+  const n = s.projects.filter(p => p.area === area && !p.launch).length
   spendDev(s, cost)
-  const count = s.projects.filter(p => p.area === area).length + 1
-  s.projects.push({ id: s.nextId++, area, size, name: `${AREA[area].name} ${z.name.toLowerCase()} #${count}`, state: 'design', pts: 0, need: Math.round(z.pts * Math.pow(1.05, n)), nominal, skipTest: false, testQ: -1, gain: 0, revealed: false, copies: 2, made: 0, fitted: [], spent: cost, day: day(s) })
+  s.projects.push(blankProject(s, area, size, `${AREA[area].name} ${z.name.toLowerCase()} #${n + 1}`, Math.round(z.pts * Math.pow(1.05, n)), Math.round(z.gain * Math.pow(0.94, n)), z.bub, cost))
   return null
 }
-const protoOf = (s: State, a: AreaId) => tier(s).kart ? KPROTO : AREA[a].proto
+/** the very first kart: one design, one build, and then you have something to race */
+export function firstKart(s: State) {
+  const p = blankProject(s, 'chassis', 'M', 'Your first kart', 18, 150, 6, 0)
+  p.first = true; p.launch = true; p.copies = 1
+  s.projects.push(p)
+}
 /** the new car for the season: one free design per main area, worth more the better last year's car was */
 export function launchProjects(s: State, prev: Record<AreaId, number>) {
   s.projects = s.projects.filter(p => !p.launch || p.state === 'done')
   for (const a of ['chassis', 'aero'] as const) {
-    const nominal = Math.round(Math.max(prev[a] * 0.3 + 80, tier(s).field[1] * 0.45))
-    s.projects.unshift({ id: s.nextId++, area: a, size: 'L', name: `Season ${s.season} car: ${a === 'chassis' ? 'chassis' : 'aero package'}`, state: 'design', pts: 0, need: Math.round(60 + 15 * s.tier), nominal, skipTest: false, testQ: -1, gain: 0, revealed: false, copies: 2, made: 0, fitted: [], spent: 0, day: day(s), launch: true })
+    const nominal = Math.round(Math.max(prev[a] * 0.36 + 100, tier(s).field[1] * 0.3))
+    const p = blankProject(s, a, 'L', `Season ${s.season} car: ${a === 'chassis' ? 'chassis' : 'aero package'}`, Math.round(60 + 15 * s.tier), nominal, 8, 0)
+    p.launch = true
+    s.projects.unshift(p)
   }
 }
+/** what a part is worth on the car, given how its design and its build turned out */
+export function partGain(p: Project, q: number, qMax: number): number {
+  const frac = 0.5 * p.d / Math.max(1, p.dMax) + 0.5 * q / Math.max(1, qMax)
+  return Math.round(p.nominal * (0.3 + 0.7 * frac))
+}
+const protoOf = (s: State, a: AreaId) => tier(s).kart ? KPROTO : AREA[a].proto
 const lastTest = (s: State, a: AreaId) => protoOf(s, a)[protoOf(s, a).length - 1].st
 export const canTest = (s: State, a: AreaId) => protoOf(s, a).every(st => stationItems(s, st.st).length > 0)
 export const testName = (s: State, a: AreaId) => tier(s).kart ? 'Test bench' : AREA[a].testName
 
 function newWI(s: State, p: Project, kind: 'proto' | 'part', car: number): WorkItem {
-  const wi: WorkItem = { id: s.nextId++, proj: p.id, kind, area: p.area, step: 0, state: 'queued', at: 0, carrier: 0, claimed: 0, tLeft: 0, qSum: 0, qN: 0, car, checked: false, flaw: false, kart: !!tier(s).kart }
+  const wi: WorkItem = { id: s.nextId++, proj: p.id, kind, area: p.area, step: 0, state: 'queued', at: 0, carrier: 0, claimed: 0, tLeft: 0, qSum: 0, qN: 0, car, checked: false, flaw: false, kart: !!tier(s).kart, q: 0, qMax: p.dMax }
   s.wis[wi.id] = wi
   return wi
 }
 function toBuild(s: State, p: Project) {
   p.state = 'build'
-  while (p.made < p.copies) { newWI(s, p, 'part', p.made < 2 ? p.made : -1); p.made++ }
+  p.gain = partGain(p, p.dMax * 0.6, p.dMax)
+  while (p.made < p.copies) { newWI(s, p, 'part', -1); p.made++ }
 }
 function untested(s: State, p: Project) {
   p.testQ = -1
-  p.gain = Math.round(p.nominal * rr(s, 0.1, 1.0))
-  p.revealed = false
   toBuild(s, p)
 }
-export function addDesign(s: State, pts: number, areaOnly?: AreaId) {
+/** which cars could still take a part of this design */
+export function carsWanting(s: State, projId: number): number[] {
+  const p = s.projects.find(x => x.id === projId)
+  if (!p) return []
+  return s.cars.map((_, c) => c).filter(c => !p.fitted.includes(c) && !Object.values(s.wis).some(w => w.proj === projId && w.car === c))
+}
+/** the player drops a finished part on a car: a mechanic will fit it */
+export function assignPart(s: State, wiId: number, car: number): string | null {
+  const wi = s.wis[wiId]
+  if (!wi || wi.kind !== 'part') return 'That part is gone'
+  if (!s.cars[car]) return 'No such car'
+  if (wi.car === car) return null
+  if (!carsWanting(s, wi.proj).includes(car)) return 'That car already has this part'
+  wi.car = car
+  return null
+}
+export function autoAssign(s: State) {
+  for (const wi of Object.values(s.wis)) {
+    if (wi.kind !== 'part' || wi.car >= 0 || wi.state !== 'done') continue
+    const c = carsWanting(s, wi.proj)[0]
+    if (c !== undefined) wi.car = c
+  }
+}
+export function addDesign(s: State, pts: number, areaOnly?: AreaId, who: Agent | null = null, desk: Item | null = null) {
   const p = s.projects.find(x => x.state === 'design' && (!areaOnly || x.area === areaOnly))
   if (!p) return
   p.pts += pts
+  // every slice of the work is a chance for a design point to land
+  while (p.dRolled < p.dMax && p.pts >= (p.dRolled + 1) * p.need / p.dMax) {
+    p.dRolled++
+    const hit = rnd(s) < designChance(s, who, desk)
+    if (hit) p.d++
+    fx(s, who, hit ? 'd' : 'miss')
+  }
   if (p.pts < p.need) return
   p.pts = p.need
-  if (!p.skipTest && canTest(s, p.area)) { p.state = 'test'; newWI(s, p, 'proto', -1); log(s, `${p.name}: design finished, off to testing.`, 'info') }
-  else { untested(s, p); log(s, `${p.name}: design finished. Untested: its real gain is a guess until it races.`, 'info') }
+  if (!p.skipTest && canTest(s, p.area)) { p.state = 'test'; newWI(s, p, 'proto', -1); log(s, `${p.name}: design finished with ${p.d} of ${p.dMax} design points. Off to testing.`, 'info') }
+  else { untested(s, p); log(s, `${p.name}: design finished with ${p.d} of ${p.dMax} design points. Now to build it.`, 'info') }
 }
-export function testDone(s: State, projId: number, q: number) {
+/** testing gives every design point that was missed a second chance */
+export function testDone(s: State, projId: number, q: number, who: Agent | null = null) {
   const p = s.projects.find(x => x.id === projId)
   if (!p) return
   const facility = stationItems(s, lastTest(s, p.area)).reduce((m, i) => Math.max(m, ITEM[i.def].tier ?? 1), 1)
-  p.testQ = clamp(0.2 + q / 140 + (facility - 1) * 0.15, 0.3, 1)
-  p.gain = Math.round(p.nominal * (0.5 + 0.56 * p.testQ) * rr(s, 0.92, 1.08))
-  p.revealed = true
+  p.testQ = clamp(0.2 + q / 160 + (facility - 1) * 0.15, 0.25, 0.9)
+  let won = 0
+  for (let i = p.d; i < p.dMax; i++) if (rnd(s) < p.testQ) { won++; fx(s, who, 'd') }
+  p.d += won
   toBuild(s, p)
-  log(s, `${p.name} tested: worth ${p.gain} ms a lap. Building ${p.copies} part${p.copies > 1 ? 's' : ''}.`, 'good')
+  log(s, `${p.name} tested: ${won ? `testing found ${won} more design point${won > 1 ? 's' : ''}` : 'nothing new found'} (${p.d} of ${p.dMax}).`, won ? 'good' : 'info')
 }
 export function skipTest(s: State, id: number) {
   const p = s.projects.find(x => x.id === id)
@@ -276,6 +348,23 @@ export function skipTest(s: State, id: number) {
   if (p.state !== 'test') return
   for (const wi of Object.values(s.wis)) if (wi.proj === id && wi.kind === 'proto') removeWI(s, wi)
   untested(s, p)
+}
+/** parts of a design that nobody has started making yet */
+export const unstarted = (s: State, id: number) => Object.values(s.wis).filter(w => w.proj === id && w.kind === 'part' && w.state === 'queued' && w.step === 0 && !w.claimed && !w.carrier && !w.at)
+export const supplierCost = (s: State) => Math.round(9000 * tier(s).money)
+/** no factory for it yet: an outside supplier makes the parts. Quick, dear, and only middling quality */
+export function outsource(s: State, id: number): string | null {
+  const p = s.projects.find(x => x.id === id)
+  if (!p || p.state !== 'build') return 'Finish the design first'
+  const wis = unstarted(s, id)
+  if (!wis.length) return 'Those parts are already being made'
+  const cost = supplierCost(s) * wis.length
+  if (s.money < cost) return 'Not enough money'
+  spendDev(s, cost)
+  for (const wi of wis) { wi.state = 'done'; wi.q = Math.round(wi.qMax * 0.2); wi.step = 99 }
+  autoAssign(s)
+  log(s, `A supplier delivered ${wis.length} part${wis.length > 1 ? 's' : ''} for ${p.name}. Middling quality, but it is on the shelf.`, 'info')
+  return null
 }
 export function removeWI(s: State, wi: WorkItem) {
   for (const a of s.agents) if (wi.claimed === a.id || wi.carrier === a.id) abortJob(s, a)
@@ -292,7 +381,7 @@ export function setCopies(s: State, id: number, n: number) {
 }
 export function cancelProject(s: State, id: number) {
   const p = s.projects.find(x => x.id === id)
-  if (!p || p.state === 'done') return
+  if (!p || p.state === 'done' || p.first) return
   for (const wi of Object.values(s.wis)) if (wi.proj === id) removeWI(s, wi)
   if (p.fitted.length) p.state = 'done'
   else s.projects = s.projects.filter(x => x !== p)
@@ -306,13 +395,15 @@ export function fitPart(s: State, wi: WorkItem) {
   const p = s.projects.find(x => x.id === wi.proj), car = s.cars[wi.car]
   delete s.wis[wi.id]
   if (!p || !car) return
-  const q = wi.qN ? wi.qSum / wi.qN : 60
-  car.fits[p.area].push({ proj: p.id, gain: Math.round(p.gain * (0.62 + 0.38 * q / 100)) })
+  const gain = partGain(p, wi.q, wi.qMax)
+  car.fits[p.area].push({ proj: p.id, gain })
   if (wi.flaw) car.flaws++
   car.lost = car.lost.filter(l => l.proj !== p.id)
   if (!p.fitted.includes(wi.car)) p.fitted.push(wi.car)
-  if (!Object.values(s.wis).some(w => w.proj === p.id && w.car >= 0)) p.state = 'done'
-  log(s, `${p.name} fitted to car ${wi.car + 1}.`, 'good')
+  if (p.fitted.length >= Math.min(p.copies, s.cars.length) || !Object.values(s.wis).some(w => w.proj === p.id)) p.state = 'done'
+  p.gain = Math.max(p.gain, gain)
+  if (p.first) { car.built = true; assignBays(s); s.planV++; log(s, `Your first kart is built: worth ${gain} ms. Now it needs a driver and a series to race in.`, 'good') }
+  else log(s, `${p.name} fitted to ${tier(s).kart ? 'kart' : 'car'} ${wi.car + 1}: +${gain} ms a lap.`, 'good')
 }
 export function partsOf(s: State, id: number) { return Object.values(s.wis).filter(w => w.proj === id) }
 
@@ -374,13 +465,13 @@ export function loungeScore(s: State): number {
 }
 
 /* --- race weekend ------------------------------------------------------ */
-export const raceWeek = (s: State) => day(s) - s.seasonStart >= preSeason(s) && s.round < s.calendar.length
-export const nextTrack = (s: State) => s.round < s.calendar.length ? trackById(s.calendar[s.round]) : null
+export const raceWeek = (s: State) => s.entered && day(s) - s.seasonStart >= preSeason(s) && s.round < s.calendar.length
+export const nextTrack = (s: State) => s.entered && s.round < s.calendar.length ? trackById(s.calendar[s.round]) : null
 export function daysToRace(s: State): number {
-  if (s.round >= s.calendar.length) return -1
+  if (!s.entered || s.round >= s.calendar.length) return -1
   const d = day(s) - s.seasonStart
   const pre = preSeason(s)
-  return (d < pre ? pre - d : 0) + (6 - dow(s))
+  return d < pre ? pre - d + 6 : 6 - dow(s)
 }
 
 export function buildEntrants(s: State): Entrant[] {
@@ -388,10 +479,11 @@ export function buildEntrants(s: State): Entrant[] {
   const paces: { e: Omit<Entrant, 'lapDelta'>; pace: number }[] = []
   s.rivals.forEach((r, i) => {
     const R = RIVALS[i]
-    for (let k = 0; k < 2; k++) paces.push({ pace: rivalPace(s, i, tr.kind, k === 1), e: { id: `${r.id}${k}`, teamId: r.id, teamName: R.name, driver: k ? r.d2 : r.d1, color: R.color, isPlayer: false, qualiDelta: rr(s, -0.15, 0.15), reliability: r.rel, crashRisk: 0.05 + R.rank * 0.004, pitTime: r.pit, stops: rnd(s) < 0.6 ? 1 : 2, push: false } })
+    for (let k = 0; k < tier(s).cars; k++) paces.push({ pace: rivalPace(s, i, tr.kind, k === 1), e: { id: `${r.id}${k}`, teamId: r.id, teamName: R.name, driver: k ? r.d2 : r.d1, color: R.color, isPlayer: false, qualiDelta: rr(s, -0.15, 0.15), reliability: r.rel, crashRisk: 0.05 + R.rank * 0.004, pitTime: r.pit, stops: rnd(s) < 0.6 ? 1 : 2, push: false } })
   })
-  for (let c = 0; c < 2; c++) {
+  for (let c = 0; c < s.cars.length; c++) {
     const d = driverOf(s, c)
+    if (!s.cars[c].built || !d) continue
     const nm = d ? `${d.name.split(' ')[0][0]}. ${d.name.split(' ').slice(1).join(' ')}` : `Car ${c + 1}`
     paces.push({ pace: carPace(s, c, tr.weights, tr.kind), e: { id: `player${c}`, teamId: 'player', teamName: s.teamName, driver: nm, color: s.color, isPlayer: true, qualiDelta: -(d?.drv?.quali ?? 0) / 1000, reliability: carReliability(s, c), crashRisk: (d?.drv?.crash ?? 0.08) * (1.25 - (d?.drv?.fitness ?? 50) / 200), pitTime: pitTime(s), stops: s.strategy.stops[c], push: s.strategy.push[c] } })
   }
@@ -422,7 +514,7 @@ export function finishRace(s: State) {
   s.pendingRace = null
   const t = tier(s), tr = trackById(pr.trackId)
   let pts = 0
-  const pos: number[] = []
+  const pos: number[] = s.cars.map(() => 0)
   for (const r of pr.result.results) {
     const e = pr.entrants.find(x => x.id === r.id)!
     if (!e.isPlayer) { const rv = s.rivals.find(x => x.id === e.teamId)!; rv.points += r.points; if (r.pos === 1) rv.wins++; continue }
@@ -484,7 +576,7 @@ function endSeason(s: State) {
   log(s, `Season ${s.season} over: P${pos} in ${t.name} with ${s.points} points. Prize fund ${fmtMoney(t.titlePrize * share)}.`, pos <= 3 ? 'good' : 'info')
   checkGoals(s)
   let promoted = false
-  if (sc.promotion && pos <= 2 && s.tier < TIERS.length) { s.tier++; s.promoted = s.tier; promoted = true; s.engine = 0; log(s, `Promoted to ${tier(s).name}!`, 'good') }
+  if (sc.promotion && pos <= 2 && s.tier < TIERS.length) { s.tier++; s.promoted = s.tier; promoted = true; s.engine = 0; s.promotedAt = s.season + 1; log(s, `Promoted to ${tier(s).name}!`, 'good') }
   const carry: Record<string, number> = {}
   if (!promoted) for (const r of s.rivals) carry[r.id] = Math.round(r.gained * 0.3)
   const nt = tier(s)
@@ -492,13 +584,16 @@ function endSeason(s: State) {
   for (const car of s.cars) {
     for (const a of AREAS) {
       let v = Math.round((car.base[a.id] + car.fits[a.id].reduce((x, f) => x + f.gain, 0)) * 0.5)
-      if (promoted && (a.id === 'aero' || a.id === 'chassis')) v = Math.max(v, Math.round(nt.field[1] * 0.5))
+      if (promoted && (a.id === 'aero' || a.id === 'chassis')) v = Math.max(v, Math.round(nt.field[1] * 0.3))
       car.base[a.id] = v; car.fits[a.id] = []
     }
     car.lost = []; car.flaws = 0
   }
   for (const wi of Object.values(s.wis)) removeWI(s, wi)
   s.projects = s.projects.filter(p => p.state === 'design' && !p.launch)
+  while (s.cars.length < nt.cars) { addCar(s, s.cars[0].base, true); log(s, `${nt.name} teams run ${nt.cars} cars: a second one has been bought. It needs a bay and a driver.`, 'info') }
+  assignBays(s)
+  pay(s, nt.entry, 'race')
   s.season++; s.round = 0; s.points = 0; s.winsSeason = 0; s.capSpent = 0; s.finSeason = emptyFin()
   s.seasonStart = day(s)
   initRivals(s, carry); newCalendar(s, roundsOf(s)); refreshDrivers(s); refreshApplicants(s)
@@ -509,7 +604,7 @@ function endSeason(s: State) {
   const mixTxt = Object.entries(mix).map(([k, n]) => `${n} ${k}`).join(', ')
   s.concept = 'balanced'
   s.event = { id: 'season', title: promoted ? `Promoted to ${nt.name}!` : `Season ${s.season - 1} complete: P${pos}`,
-    text: `Winter. The rules change and half of what the old car knew is lost, so your designers start on a new one: a chassis and an aero package, free to design, and yours to build and fit before the first race in two weeks. Next season's circuits: ${mixTxt}. What kind of car should it be?`,
+    text: `Winter. The rules change and half of what the old car knew is lost, so your designers start on a new one: a chassis and an aero package, free to design, and yours to build and fit before the first race in ${promoted ? 'three' : 'two'} weeks. The entry fee has been paid. Next season's circuits: ${mixTxt}. What kind of car should it be?`,
     options: (['downforce', 'power', 'street', 'balanced'] as const).map(k => ({ label: CONCEPTS[k].name, note: CONCEPTS[k].blurb + (mix[k] ? ` (${mix[k]} of ${s.calendar.length} races)` : ''), act: 'concept:' + k })) }
 }
 
@@ -672,6 +767,7 @@ export function newDay(s: State) {
     a.mood = clamp(a.mood + d, 0, 100)
     a.idleMin = 0; a.workMin = 0; a.walkMin = 0
     a.energy = Math.max(a.energy, 85)
+    if (!s.entered) a.mood = Math.max(a.mood, 45)   // nobody walks out before the first race
     a.low = a.mood < 22 ? a.low + 1 : 0
     if (a.low >= 4 && a.role !== 'driver') { log(s, `${a.name} (${ROLE[a.role as RoleId].name}) has quit: too unhappy for too long.`, 'bad'); abortJob(s, a); s.agents = s.agents.filter(x => x !== a) }
   }
@@ -691,7 +787,7 @@ export function newDay(s: State) {
     s.finedThisWeek = false
     while (s.offers.length < 3) s.offers.push(genOffer(s, 1))
     if (rnd(s) < 0.5) { s.offers.pop(); s.offers.unshift(genOffer(s, 1)) }
-    if (s.round >= s.calendar.length && day(s) - s.seasonStart >= 7) endSeason(s)
+    if (s.entered && s.round >= s.calendar.length && day(s) - s.seasonStart >= 7) endSeason(s)
   }
   const floor = -150000 * t.money
   s.brokeDays = s.money < floor ? s.brokeDays + 1 : 0
@@ -790,7 +886,12 @@ function computeAlerts(s: State): Alert[] {
   const out: Alert[] = []
   const add = (id: string, text: string, sev: 0 | 1 | 2 = 1) => { if (!out.some(a => a.id === id)) out.push({ id, text, sev }) }
   const bays = stationItems(s, 'bay')
-  if (bays.length < 2) add('bay', `You need two car bays (you have ${bays.length}). A car without a bay cannot be worked on.`, 2)
+  const kart = !!tier(s).kart
+  const okBays = bays.filter(b => kart || b.def !== 'kartstand')
+  if (s.entered && okBays.length < s.cars.length) add('bay', kart ? `Each kart needs a stand (you have ${okBays.length} of ${s.cars.length}).` : `Each car needs a Car Bay (you have ${okBays.length} of ${s.cars.length}). Kart stands are too small.`, 2)
+  if (s.entered && s.cars.some(c => c.built && !c.driver)) add('driver', 'A car has no driver and will not race. Hire one in Talent.', 2)
+  const waiting = Object.values(s.wis).filter(w => w.kind === 'part' && w.state === 'done' && w.car < 0 && carsWanting(s, w.proj).length).length
+  if (waiting) add('drag', `${waiting} finished part${waiting > 1 ? 's are' : ' is'} waiting: drag ${waiting > 1 ? 'them' : 'it'} onto a car.`, 1)
   const roles = new Set(s.agents.filter(a => a.kind === 'staff').map(a => a.role))
   for (const wi of Object.values(s.wis)) {
     if (wi.claimed || wi.carrier || wi.state === 'working' || wi.state === 'auto') continue
@@ -808,8 +909,8 @@ function computeAlerts(s: State): Alert[] {
     else if (def.role && !roles.has(def.role)) add('role' + def.role, `${nm} is waiting at "${def.label}": hire a ${ROLE[def.role].name.toLowerCase()}.`, 2)
     else if (def.mat && (Object.keys(def.mat) as MatId[]).some(k => s.mats[k] < def.mat![k]!)) add('mat', stationItems(s, 'mat').length ? `Out of materials for "${def.label}". Raise the stock level in Stores.` : 'No materials rack: build one in a Stores room.', 2)
   }
-  if (s.projects.some(p => p.state === 'design') && !roles.has('designer') && !Object.values(s.items).some(i => i.def === 'cfd')) add('nodes', 'A design is waiting and you have no designer.', 2)
-  if (roles.has('designer') && !s.projects.some(p => p.state === 'design')) add('idle', 'Your designers have nothing to design. Start an upgrade.', 1)
+  if (s.entered && s.projects.some(p => p.state === 'design') && !roles.has('designer') && !Object.values(s.items).some(i => i.def === 'cfd')) add('nodes', 'A design is waiting and you have no designer.', 2)
+  if (roles.has('designer') && !s.projects.some(p => p.state === 'design')) add('idle', 'Your design engineers have nothing to design. Start an upgrade.', 1)
   if (!stationItems(s, 'rest').length && s.agents.length > 3) add('canteen', 'No canteen: staff cannot rest and will grow unhappy.', 1)
   if (!stationItems(s, 'wc').length && s.agents.length > 3) add('wc', 'No restroom on site.', 1)
   const sc = scen(s)
@@ -822,7 +923,7 @@ function computeAlerts(s: State): Alert[] {
   }
   if (toursPossible(s) && !roles.has('host')) add('host', 'Reception has no host: no tours can run.', 1)
   const lp = s.projects.filter(p => p.launch && p.state !== 'done')
-  if (lp.length && daysToRace(s) <= 9 && s.round === 0) add('launch', `The new car is not finished: ${lp.map(p => p.name.split(': ')[1]).join(' and ')} still to do before round 1.`, 2)
+  if (lp.length && s.entered && daysToRace(s) <= 9 && s.round === 0) add('launch', `The new car is not finished: ${lp.map(p => p.name.split(': ')[1] ?? p.name).join(' and ')} still to do before round 1.`, 2)
   if (s.cars.some(c => c.home && c.damage > 0)) add('repair', 'A car is damaged. Mechanics repair it in its bay; a Repair Jig halves the time.', 1)
   if (s.cars.some(c => c.lost.length)) add('lost', 'A crashed car is missing a part. Build a replacement in Upgrades.', 1)
   if (s.money < 0) add('money', 'You are overdrawn.', 2)
@@ -840,7 +941,7 @@ export function rebuildLost(s: State, car: number, i: number): string | null {
   if (Object.values(s.wis).some(w => w.proj === p.id && w.car === car)) return 'Already being built'
   const spare = Object.values(s.wis).find(w => w.proj === p.id && w.car < 0 && w.kind === 'part')
   if (spare) { spare.car = car; return null }
-  newWI(s, p, 'part', car); p.made++; p.copies++
+  newWI(s, p, 'part', car); p.made++
   if (p.state === 'done') p.state = 'build'
   return null
 }

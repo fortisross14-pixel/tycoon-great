@@ -1,7 +1,7 @@
 import { AREA, ITEM, KPROTO, ROLE, ROOM, type MatId, type StationKind, type StepDef } from '../data'
 import { dustLoss, focus, recalcEnv, viewpoints } from './env'
 import { findPath, gateTile, itemCentre, useTiles } from './plan'
-import { clamp, day, dow, earn, hour, idx, log, pay, rnd, rr, type Act, type Agent, type Item, type State, type WorkItem, type WorkKind } from './state'
+import { clamp, day, dow, earn, fx, hour, idx, log, pay, rnd, rr, type Act, type Agent, type Item, type State, type WorkItem, type WorkKind } from './state'
 import * as team from './team'
 
 /* ============================================================
@@ -30,7 +30,7 @@ function boostOf(s: State, it: Item): number {
   for (const o of Object.values(s.items)) {
     if (o.room !== it.room) continue
     const bo = ITEM[o.def].boost
-    if (bo && bo[0] === kind && n < 3) { b += bo[1]; n++ }
+    if (bo && (bo[0] === kind || (bo[0] === 'bay' && kind === 'kbuild')) && n < 3) { b += bo[1]; n++ }
   }
   return 1 + b
 }
@@ -136,12 +136,15 @@ function mechanicJob(s: State, a: Agent): Act[] | null {
   // 2. service and repair
   for (let c = 0; c < s.cars.length; c++) {
     const car = s.cars[c], bay = bayOf(s, c)
-    if (!car.home || !bay || bay.user || (car.serviced && car.damage <= 0)) continue
+    if (!car.built || !car.home || !bay || bay.user || (car.serviced && car.damage <= 0)) continue
     bay.user = a.id
     const jig = Object.values(s.items).some(i => i.def === 'jig')
     return [{ t: 'go', item: bay.id }, { t: 'work', item: bay.id, mins: (car.serviced ? 0 : team.tier(s).kart ? 90 : 180) + car.damage * (jig ? 30 : 60), what: 'service' }]
   }
-  // 3. pit-stop practice
+  // 3. build and test kart parts
+  const st = stepJob(s, a)
+  if (st) return st
+  // 4. pit-stop practice
   if (s.pitSkill < 99) {
     const rig = nearest(a, stationItems(s, 'pit').filter(r => !r.user))
     if (rig) { rig.user = a.id; return [{ t: 'go', item: rig.id }, { t: 'work', item: rig.id, mins: 90, what: 'pit' }] }
@@ -222,7 +225,7 @@ function findJob(s: State, a: Agent): Act[] | null {
     case 'engineer': return stepJob(s, a) ?? (s.setup < 100 && !s.raceWeekend ? postJob(s, a, ['data'], 'data', 120) : null)
     case 'technician': return stepJob(s, a) ?? haulJob(s, a)
     case 'machinist': return stepJob(s, a) ?? haulJob(s, a)
-    case 'mechanic': return mechanicJob(s, a) ?? stepJob(s, a) ?? haulJob(s, a)
+    case 'mechanic': return mechanicJob(s, a) ?? haulJob(s, a)
     case 'runner': return haulJob(s, a)
     case 'cleaner': return cleanJob(s, a)
     case 'host': return h >= 9 && h < 17.5 ? postJob(s, a, ['recdesk', 'till', 'bar'], 'post', 180) : null
@@ -258,7 +261,7 @@ export function abortJob(s: State, a: Agent) {
 /* --- what happens when work finishes ---------------------------- */
 function stationsExist(s: State, kind: StationKind) { return stationItems(s, kind).length > 0 }
 
-export function advance(s: State, wi: WorkItem) {
+export function advance(s: State, wi: WorkItem, who: Agent | null = null) {
   const steps = stepsOf(wi)
   wi.step++
   while (wi.step < steps.length && steps[wi.step].optional && !stationsExist(s, steps[wi.step].st)) wi.step++
@@ -270,8 +273,8 @@ export function advance(s: State, wi: WorkItem) {
     const it = s.items[wi.at]
     if (it) it.holder = it.holder.filter(x => x !== wi.id)
     delete s.wis[wi.id]
-    team.testDone(s, wi.proj, q)
-  } else wi.state = 'done'
+    team.testDone(s, wi.proj, q, who)
+  } else { wi.state = 'done'; if (s.autoFit) team.autoAssign(s) }
 }
 
 function finishWork(s: State, a: Agent, c: Extract<Act, { t: 'work' }>) {
@@ -284,8 +287,9 @@ function finishWork(s: State, a: Agent, c: Extract<Act, { t: 'work' }>) {
       if (def.st === 'qc') {
         wi.checked = true
         if (wi.flaw && rnd(s) < (tier >= 2 ? 0.97 : 0.8)) {
-          wi.flaw = false; wi.qSum = 0; wi.qN = 0; wi.step = 0; wi.state = 'queued'; wi.claimed = 0
+          wi.flaw = false; wi.qSum = 0; wi.qN = 0; wi.q = 0; wi.step = 0; wi.state = 'queued'; wi.claimed = 0
           it.holder = it.holder.filter(x => x !== wi.id); wi.at = 0
+          fx(s, a, 'bug')
           log(s, `Inspection caught a faulty ${AREA[wi.area].name.toLowerCase()} part. It is being remade.`, 'info')
           break
         }
@@ -293,10 +297,18 @@ function finishWork(s: State, a: Agent, c: Extract<Act, { t: 'work' }>) {
         const q = clamp(38 + a.skill * 10 + tier * 6 - dustLoss(s, it.room) + rr(s, -6, 6), 5, 100)
         wi.qSum += q; wi.qN++
         const steps = stepsOf(wi)
+        if (wi.kind === 'part') {
+          // each hands-on step is a share of the part's quality points
+          const hands = steps.filter(x => x.role && x.st !== 'qc')
+          const k = hands.indexOf(def), n = hands.length
+          const rolls = Math.floor(wi.qMax / n) + (k < wi.qMax % n ? 1 : 0)
+          const chance = clamp(q / 100 + (boostOf(s, it) - 1) * 0.5, 0.08, 0.96)
+          for (let i = 0; i < rolls; i++) { const hit = rnd(s) < chance; if (hit) wi.q++; fx(s, a, hit ? 'q' : 'miss') }
+        }
         const lastMake = !steps.slice(wi.step + 1).some(x => x.st !== 'qc')
         if (lastMake && wi.kind === 'part') wi.flaw = rnd(s) < clamp((64 - wi.qSum / wi.qN) / 90, 0.02, 0.55)
       }
-      advance(s, wi)
+      advance(s, wi, a)
       break
     }
     case 'fit': {
@@ -329,7 +341,7 @@ function finishWork(s: State, a: Agent, c: Extract<Act, { t: 'work' }>) {
 function tickWork(s: State, a: Agent, c: Extract<Act, { t: 'work' }>, mins: number) {
   if (c.what === 'design') {
     const it = s.items[c.item]
-    team.addDesign(s, mins / 60 * 1.05 * workRate(s, a, it) * (s.designBoost > 0 ? 1.15 : 1))
+    team.addDesign(s, mins / 60 * 1.05 * workRate(s, a, it) * (s.designBoost > 0 ? 1.15 : 1), undefined, a, it)
   } else if (c.what === 'comm') {
     const it = s.items[c.item]
     s.leads += mins / 60 * 1.6 * workRate(s, a, it)

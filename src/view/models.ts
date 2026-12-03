@@ -1611,6 +1611,46 @@ export const MODEL_BUILDERS: Record<string, () => THREE.BufferGeometry> = {
     g.box(0.3, 0.3, 0.01, OR, 0.5, 1.0, z)
     return g.build()
   },
+  kartstand: () => {
+    const g = new Geo()
+    g.slab(1.7, 0.03, 1.7, '#3d4652', 0, 0, 0)
+    for (const sx of [-1, 1]) { g.slab(0.06, 0.03, 1.5, YE, sx * 0.78, 0.03, 0); g.slab(0.5, 0.26, 0.06, STEEL, sx * 0.3, 0.03, -0.5); g.slab(0.5, 0.26, 0.06, STEEL, sx * 0.3, 0.03, 0.5) }
+    g.slab(0.2, 0.22, 0.2, RED, -0.68, 0.03, 0.66)
+    return g.build()
+  },
+  drawdesk: () => {
+    const g = new Geo()
+    g.slab(0.06, 0.6, 0.5, DK, -0.6, 0, -0.1); g.slab(0.06, 0.6, 0.5, DK, 0.6, 0, -0.1)
+    g.box(1.5, 0.05, 0.9, WOOD, 0, 0.78, -0.12, { rx: -0.5 })
+    g.box(1.2, 0.01, 0.66, WHITE, 0, 0.81, -0.1, { rx: -0.5 })
+    g.box(0.9, 0.012, 0.03, BL, 0, 0.86, -0.02, { rx: -0.5 })
+    g.box(0.5, 0.012, 0.03, RED, -0.2, 0.76, -0.2, { rx: -0.5 })
+    g.cyl(0.05, 0.05, 0.3, STEEL, 0.6, 1.1, -0.4, 6)
+    g.cone(0.14, 0.14, YE, 0.6, 1.3, -0.4, 8)
+    stool(g, 0, 0.32, BL, 0.4)
+    return g.build()
+  },
+  workbench: () => {
+    const g = new Geo()
+    bench(g, 1.84, 0.7, 0, -0.08, WOOD2, 0.5, DK)
+    g.slab(1.84, 0.7, 0.04, '#5a4a3a', 0, 0.5, -0.42)
+    for (const [x, c] of [[-0.6, RED], [-0.3, STEEL], [0, YE], [0.3, STEEL], [0.6, BL]] as [number, string][]) g.slab(0.06, 0.3, 0.02, c, x, 0.78, -0.39)
+    g.slab(0.24, 0.14, 0.2, RED, -0.6, 0.5, 0.05)
+    g.cyl(0.11, 0.11, 0.1, BLACK, 0.5, 0.56, 0.0, 10, { rz: H })
+    g.slab(0.4, 0.04, 0.2, STEEL, 0.05, 0.5, 0.05, { ry: 0.3 })
+    return g.build()
+  },
+  fabcell: () => {
+    const g = new Geo()
+    g.slab(1.8, 0.1, 1.8, DK, 0, 0, 0)
+    g.slab(1.6, 1.2, 1.0, '#4f6b57', 0, 0.1, -0.35)
+    g.slab(1.2, 0.7, 0.03, GLASS, 0, 0.45, 0.16)
+    g.slab(0.3, 0.5, 0.3, L2, 0.6, 0.1, 0.5)
+    g.slab(0.24, 0.2, 0.02, SCR, 0.6, 0.6, 0.66)
+    g.cyl(0.05, 0.05, 0.3, YE, -0.6, 1.45, -0.35, 6)
+    g.cyl(0.07, 0.07, 0.08, OR, -0.6, 1.62, -0.35, 8)
+    return g.build()
+  },
   rock: () => {
     const g = new Geo()
     g.ball(0.3, '#8d939b', -0.04, 0.2, 0, 0, { sy: 0.7, ry: 0.4 })
@@ -1635,6 +1675,7 @@ export const MODEL_SIZE: Record<string, [number, number]> = {
   merchrack: [1, 1], merchshelf: [2, 1], bar: [3, 1], loungeset: [2, 2], bistro: [1, 1], commdesk: [2, 1], meeting: [3, 2],
   plant: [1, 1], cooler: [1, 1], sign: [2, 1], flag: [1, 1], tree: [1, 1], pine: [1, 1], bush: [1, 1],
   flowerbed: [2, 1], obench: [2, 1], rock: [1, 1],
+  kartstand: [2, 2], drawdesk: [2, 1], workbench: [2, 1], fabcell: [2, 2],
   lathe: [2, 1], testbench: [2, 1], jig: [2, 2], shower: [1, 1], cbench: [2, 1], traindesk: [2, 1], projector: [2, 1],
 }
 

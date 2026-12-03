@@ -90,6 +90,8 @@ export class Stage {
     this.agentObjs.clear()
     for (const m of this.carMeshes) this.scene.remove(m)
     this.carMeshes = []; this.carKind = ''
+    for (const el of [...this.partEls.values(), ...this.dropEls.values()]) el.remove()
+    this.partEls.clear(); this.dropEls.clear(); this.lastFx = s.fxId
     for (const m of this.showCars.values()) this.scene.remove(m)
     this.showCars.clear()
     for (const m of this.partMeshes.values()) this.scene.remove(m)
@@ -97,6 +99,7 @@ export class Stage {
     if (this.truck) { this.scene.remove(this.truck); this.truck = null }
     const rs = Object.values(s.rooms)
     if (rs.length) { const n = rs.reduce((t, r) => t + r.tiles, 0); this.target.set(rs.reduce((t, r) => t + r.cx * r.tiles, 0) / n, 0, rs.reduce((t, r) => t + r.cz * r.tiles, 0) / n + 1); this.zoom = 22 }
+    else if (s.landRect) { const [x0, z0, x1, z1] = s.landRect; this.target.set((x0 + x1 + 1) / 2, 0, (z0 + z1 + 1) / 2); this.zoom = Math.max(12, (x1 - x0) * 0.85, (x1 - x0) * 1.55 / (window.innerWidth / window.innerHeight)) }
     else { this.target.set(s.w / 2, 0, s.d / 2 - 1); this.zoom = Math.max(18, s.d * 0.9) }
     this.updateCam()
     this.buildGround()
@@ -159,6 +162,78 @@ export class Stage {
     return g
   }
 
+  /* ---- floating things: work bubbles, finished parts, drop targets ---- */
+  dropCars: number[] = []          // cars a dragged part may be dropped on
+  private lastFx = 0
+  private partEls = new Map<number, HTMLElement>()
+  private dropEls = new Map<number, HTMLElement>()
+  private toScreen(x: number, y: number, z: number): [number, number] {
+    const v = new THREE.Vector3(x, y, z).project(this.cam)
+    return [(v.x * 0.5 + 0.5) * this.canvas.clientWidth, (-v.y * 0.5 + 0.5) * this.canvas.clientHeight]
+  }
+  /** the car whose bay is nearest a ground point, within reach */
+  carNear(x: number, z: number, among: number[]): number {
+    let best = -1, bd = 2.6
+    for (const it of Object.values(this.s.items)) {
+      if (ITEM[it.def].station !== 'bay' || !among.includes(it.car)) continue
+      const [cx, cz] = itemCentre(it)
+      const d = Math.hypot(cx - x, cz - z)
+      if (d < bd) { bd = d; best = it.car }
+    }
+    return best
+  }
+  private syncBubbles() {
+    const s = this.s
+    // 1. work bubbles: one little pop per design or quality point
+    if (s.fxId < this.lastFx) this.lastFx = 0
+    for (const f of s.fx) {
+      if (f.id <= this.lastFx) continue
+      this.lastFx = f.id
+      const a = s.agents.find(x => x.id === f.agent)
+      const [sx, sy] = this.toScreen(a ? a.x : f.x, 1.3, a ? a.z : f.z)
+      const el = document.createElement('div')
+      el.className = 'bub ' + f.k
+      el.textContent = f.k === 'd' ? '💡' : f.k === 'q' ? '🔧' : f.k === 'bug' ? '🐞' : '·'
+      el.style.left = sx + 'px'; el.style.top = sy + 'px'
+      el.addEventListener('animationend', () => el.remove())
+      this.labels.appendChild(el)
+    }
+    // 2. finished parts waiting to be dragged onto a car
+    const seen = new Set<number>()
+    for (const wi of Object.values(s.wis)) {
+      if (wi.kind !== 'part' || wi.state !== 'done' || wi.car >= 0) continue
+      const it = s.items[wi.at]
+      const carrier = s.agents.find(x => x.id === wi.carrier)
+      if (!it && !carrier) continue
+      seen.add(wi.id)
+      let el = this.partEls.get(wi.id)
+      if (!el) {
+        el = document.createElement('div')
+        el.className = 'partbub'
+        el.dataset.wi = String(wi.id)
+        const p = s.projects.find(x => x.id === wi.proj)
+        el.innerHTML = `<span>${AREA[wi.area].icon}</span><small>💡${p ? p.d : 0} 🔧${wi.q}</small>`
+        el.title = (p ? p.name : 'Part') + ': drag onto a car'
+        this.labels.appendChild(el); this.partEls.set(wi.id, el)
+      }
+      const [cx, cz] = it ? itemCentre(it) : [carrier!.x, carrier!.z]
+      const n = it ? it.holder.indexOf(wi.id) : 0
+      const [sx, sy] = this.toScreen(cx + n * 0.5, 1.9, cz)
+      el.style.transform = `translate(-50%,-100%) translate(${sx}px,${sy}px)`
+    }
+    for (const [id, el] of this.partEls) if (!seen.has(id)) { el.remove(); this.partEls.delete(id) }
+    // 3. where a dragged part can go
+    for (const [c, el] of this.dropEls) if (!this.dropCars.includes(c)) { el.remove(); this.dropEls.delete(c) }
+    for (const c of this.dropCars) {
+      const bay = Object.values(s.items).find(i => ITEM[i.def].station === 'bay' && i.car === c)
+      if (!bay) continue
+      let el = this.dropEls.get(c)
+      if (!el) { el = document.createElement('div'); el.className = 'droptarget'; el.textContent = 'Drop here'; this.labels.appendChild(el); this.dropEls.set(c, el) }
+      const [cx, cz] = itemCentre(bay)
+      const [sx, sy] = this.toScreen(cx, 0.9, cz)
+      el.style.transform = `translate(-50%,-50%) translate(${sx}px,${sy}px)`
+    }
+  }
   private carKind = ''
   private carKey(s: State) { return (TIERS[s.tier - 1].kart ? 'kart' : 'car') + s.color + s.color2 }
   private carGeo(s: State) { return this.cached(this.carKey(s), () => TIERS[s.tier - 1].kart ? kartGeometry(s.color, s.color2) : carGeometry(s.color, s.color2)) }
@@ -280,9 +355,9 @@ export class Stage {
     if (this.carKind !== this.carKey(s)) { this.carKind = this.carKey(s); for (const m of [...this.carMeshes, ...this.showCars.values()]) m.geometry = this.carGeo(s); if (this.truck) { this.scene.remove(this.truck); this.truck = null } }
     while (this.carMeshes.length < s.cars.length) { const m = mesh(this.carGeo(s)); this.carMeshes.push(m); this.scene.add(m) }
     for (let c = 0; c < s.cars.length; c++) {
-      const bay = Object.values(s.items).find(i => i.def === 'carbay' && i.car === c)
+      const bay = Object.values(s.items).find(i => ITEM[i.def].station === 'bay' && i.car === c)
       const m = this.carMeshes[c]
-      m.visible = !!bay && s.cars[c].home
+      m.visible = !!bay && s.cars[c].home && s.cars[c].built
       if (bay) { const [cx, cz] = itemCentre(bay); m.position.set(cx, 0.04, cz); m.rotation.y = bay.rot * Math.PI / 2; m.scale.setScalar(TIERS[s.tier - 1].kart ? 1.25 : 0.9) }
     }
     for (const [id, m] of this.showCars) if (!s.items[id]) { this.scene.remove(m); this.showCars.delete(id) }
@@ -448,6 +523,7 @@ export class Stage {
     const key = `${s.planV}|${this.overlay}|${this.wallsUp}|${this.overlay !== 'none' ? Math.floor(s.t / 60) : 0}`
     if (key !== this.builtKey) { this.builtKey = key; this.buildStructure() }
     if (this.landKey !== String(s.landRect)) this.buildGround()
+    this.syncBubbles()
     this.syncItems()
     this.syncAgents()
     this.syncSelection()

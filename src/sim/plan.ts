@@ -1,4 +1,4 @@
-import { ITEM, ROOM, WALL, DOOR_COST, WINDOW_COST, type ItemDef, type Layout, type RoomTypeId } from '../data'
+import { ITEM, ROOM, WALL, DOOR_COST, WINDOW_COST, type ItemDef, type Layout, type RoomTypeId, TIERS } from '../data'
 import { idx, inB, pay, type Item, type Room, type State } from './state'
 
 /* ============================================================
@@ -101,7 +101,10 @@ export function placeItem(s: State, defId: string, x: number, z: number, rot: nu
 }
 
 export function assignBays(s: State) {
-  const bays = Object.values(s.items).filter(i => ITEM[i.def].station === 'bay').sort((a, b) => a.id - b.id)
+  const kart = !!TIERS[s.tier - 1].kart
+  const all = Object.values(s.items).filter(i => ITEM[i.def].station === 'bay').sort((a, b) => a.id - b.id)
+  for (const b of all) if (!kart && b.def === 'kartstand') b.car = -1
+  const bays = all.filter(b => kart || b.def !== 'kartstand')
   const taken = new Set<number>()
   for (const b of bays) { if (b.car >= 0 && !taken.has(b.car) && b.car < s.cars.length) taken.add(b.car); else b.car = -1 }
   for (const b of bays) if (b.car < 0) for (let c = 0; c < s.cars.length; c++) if (!taken.has(c)) { b.car = c; taken.add(c); break }

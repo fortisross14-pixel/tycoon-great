@@ -34,6 +34,7 @@ export interface WorkItem {
   car: number               // target car, -1 = spare
   checked: boolean; flaw: boolean
   kart?: boolean            // made the simple kart way
+  q: number; qMax: number   // quality points earned / possible
 }
 
 export interface Project {
@@ -51,6 +52,8 @@ export interface Project {
   spent: number
   day: number
   launch?: boolean          // part of this season's new car
+  first?: boolean           // the very first kart: fitting it creates the car
+  d: number; dMax: number; dRolled: number   // design points earned / possible / attempted
 }
 
 export interface FitPart { proj: number; gain: number }   // gain actually delivered by that part
@@ -63,6 +66,7 @@ export interface Car {
   flaws: number             // faulty parts on the car
   driver: number            // agent id
   lost: { area: AreaId; proj: number }[]   // parts broken in a crash and not yet replaced
+  built: boolean            // false until the first kart has been put together
 }
 
 export interface Driver { skill: number; quali: number; crash: number; fee: number; appeal: number; prep: number; fitness: number; age: number }
@@ -123,6 +127,13 @@ export const emptyFin = (): Finance => ({ prize: 0, sponsor: 0, tours: 0, merch:
 export interface Alert { id: string; text: string; sev: 0 | 1 | 2; x?: number; z?: number }
 export interface LogLine { day: number; text: string; tone: 'good' | 'bad' | 'info' }
 
+export interface Fx { id: number; x: number; z: number; k: 'd' | 'q' | 'miss' | 'bug'; agent: number }
+export function fx(s: State, a: { x: number; z: number; id: number } | null, k: Fx['k']) {
+  if (!a) return
+  s.fx.push({ id: ++s.fxId, x: a.x, z: a.z, k, agent: a.id })
+  if (s.fx.length > 24) s.fx.shift()
+}
+
 export interface EventCard {
   id: string; title: string; text: string
   options: { label: string; note: string; act: string }[]
@@ -176,6 +187,10 @@ export interface State {
   medals: string[]          // goals achieved
   promoted: number
   worldTitles?: number
+  promotedAt?: number       // season that began with a promotion: a longer winter
+  entered: boolean          // racing in a series
+  autoFit: boolean          // finished parts go to a car without being dragged there
+  fx: Fx[]; fxId: number    // little bubbles for the view to show
   land: number              // premises level (index into the scenario's lands)
   landRect: [number, number, number, number] | null   // x0, z0, x1, z1 you may build on
   concept: 'balanced' | 'power' | 'downforce' | 'street'   // this season's car philosophy

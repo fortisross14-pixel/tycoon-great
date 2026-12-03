@@ -19,10 +19,45 @@ const bar = (v: number, max: number, cls = '') => `<div class="bar ${cls}"><i st
 const btn = (a: string, label: string, cls = '', dis = false, title = '') => `<button class="btn ${cls}" data-a="${a}" ${dis ? 'disabled' : ''} ${title ? `title="${esc(title)}"` : ''}>${label}</button>`
 const clock = (s: State) => { const h = Math.floor(hour(s)), m = Math.floor(s.t % 60); return `${String(h).padStart(2, '0')}:${String(Math.floor(m / 10) * 10).padStart(2, '0')}` }
 
-export const TABS: [string, string, string][] = [
-  ['goals', '🎯', 'Goals'], ['upgrades', '🛠️', 'Upgrades'], ['cars', '🏎️', 'Cars'], ['season', '🏁', 'Season'], ['staff', '👷', 'Staff'],
-  ['sponsors', '🤝', 'Sponsors'], ['stores', '📦', 'Stores'], ['tech', '💡', 'Tech'], ['money', '💰', 'Money'], ['log', '📰', 'News'],
+/** the four menus on the right, each with its pages */
+export const MENUS: { id: string; icon: string; name: string; pages: [string, string][] }[] = [
+  { id: 'car', icon: '🏎️', name: 'Car', pages: [['upgrades', 'Develop'], ['cars', 'Garage'], ['tech', 'Research']] },
+  { id: 'talent', icon: '🌟', name: 'Talent', pages: [['engineers', 'Engineers'], ['mechanics', 'Mechanics'], ['drivers', 'Drivers']] },
+  { id: 'staff', icon: '👷', name: 'Employees', pages: [['staff', 'Employees']] },
+  { id: 'team', icon: '🏁', name: 'Team', pages: [['goals', 'Overview'], ['season', 'Season'], ['sponsors', 'Sponsors'], ['money', 'Money'], ['stores', 'Stores'], ['log', 'News']] },
 ]
+export const menuOf = (tab: string) => MENUS.find(m => m.pages.some(pg => pg[0] === tab))
+const TALENT: RoleId[] = ['designer', 'engineer', 'mechanic']
+const dots = (n: number, max: number, ic: string) => `<span class="dots">${ic}${'<i class="on"></i>'.repeat(Math.max(0, n))}${'<i></i>'.repeat(Math.max(0, max - n))}</span>`
+
+export interface GuideStep { title: string; text: string; act?: string; label?: string }
+/** the guided start: what to do next on the empty lot, or null once the team is racing */
+export function guideSteps(s: State): { steps: GuideStep[]; at: number } | null {
+  if (!team.scen(s).fromScratch || s.entered) return null
+  const has = (st: string) => Object.values(s.items).some(i => ITEM[i.def].station === st)
+  const room = (t: RoomTypeId) => Object.values(s.rooms).some(r => r.type === t)
+  const role = (r: RoleId) => s.agents.some(a => a.role === r)
+  const first = s.projects.find(p => p.first)
+  const part = Object.values(s.wis).find(w => w.kind === 'part' && first && w.proj === first.id)
+  const built = s.cars.some(c => c.built)
+  const steps: (GuideStep & { done: boolean })[] = [
+    { title: 'Build a garage', text: 'Drag out a Race Bay on your lot, about 5 by 5 tiles.', act: 'groom:bay', label: 'Pick Race Bay', done: room('bay') },
+    { title: 'Place a kart stand', text: 'Your kart will live on it.', act: 'gitem:kartstand', label: 'Pick Kart Stand', done: has('bay') },
+    { title: 'Build a design office', text: 'A small room next door, 4 by 4 is plenty.', act: 'groom:design', label: 'Pick Design Office', done: room('design') },
+    { title: 'Add a drawing board', text: 'Where the kart gets designed.', act: 'gitem:drawdesk', label: 'Pick Drawing Board', done: has('cad') },
+    { title: 'Hire a design engineer', text: 'More stars means more 💡 design points.', act: 'tab:engineers', label: 'Open Talent', done: role('designer') },
+    { title: 'Design your first kart', text: 'Your engineer is at work. Watch the 💡 bubbles.', done: built || (!!first && first.state !== 'design') },
+    { title: 'Add a workbench', text: 'Put it in the garage: karts are built on it.', act: 'gitem:workbench', label: 'Pick Workbench', done: has('kbuild') },
+    { title: 'Hire a mechanic', text: 'More stars means more 🔧 quality points.', act: 'tab:mechanics', label: 'Open Talent', done: role('mechanic') },
+    { title: 'Build the kart', text: 'Your mechanic is building it. Watch the 🔧 bubbles.', done: built || (!!part && part.state === 'done') },
+    { title: 'Put it on the stand', text: 'Drag the floating kart icon onto the kart stand.', done: built || (!!part && part.car >= 0) },
+    { title: 'Wait for the mechanic', text: 'The kart is being bolted together.', done: built },
+    { title: 'Hire a driver', text: 'Pace is what you pay for.', act: 'tab:drivers', label: 'Open Talent', done: s.cars.some(c => !!c.driver) },
+    { title: 'Enter the county cup', text: `The entry fee is ${fmtMoney(team.tier(s).entry)}. First race a week on Sunday.`, act: 'tab:season', label: 'Open Team', done: s.entered },
+  ]
+  const at = steps.findIndex(x => !x.done)
+  return { steps, at: at < 0 ? steps.length : at }
+}
 
 /** the single most useful next thing to do, or null */
 export function nextHint(s: State, g: Game): string | null {
@@ -30,29 +65,30 @@ export function nextHint(s: State, g: Game): string | null {
   const role = (r: RoleId) => s.agents.some(a => a.role === r)
   const room = (t: RoomTypeId) => Object.values(s.rooms).some(r => r.type === t)
   if (!Object.keys(s.rooms).length) return 'Empty plot. Pick <b>Rooms</b> on the left and drag out a Race Bay first.'
-  if (Object.values(s.items).filter(i => i.def === 'carbay').length < 2) return 'Each car needs a <b>Car Bay</b>: build a Race Bay and place two.'
+  if (Object.values(s.items).filter(i => i.def === 'carbay').length < s.cars.length && !team.tier(s).kart) return 'Each car needs a <b>Car Bay</b>: build a Race Bay and place one per car.'
   const kart = !!team.tier(s).kart, nl = team.nextLand(s)
-  if (s.projects.some(p => p.launch && p.state === 'design') && !role('designer')) return 'The new car needs drawing: hire a <b>Designer</b>.'
+  if (s.projects.some(p => p.launch && p.state === 'design') && !role('designer')) return 'The new car needs drawing: hire a <b>design engineer</b> in Talent.'
+  if (guideSteps(s)) return null
   if (kart) {
-    if (!s.projects.length && !s.cars.some(c => AREAS.some(a => c.fits[a.id].length))) return 'Open <b>Upgrades</b> and start your first chassis tweak.'
-    if (!role('designer')) return 'Hire a <b>Designer</b> in Staff so designs get drawn.'
-    if (!has('cad')) return 'Designers need a <b>CAD Desk</b> in a Design Office.'
-    if (!room('machine')) return 'Kart parts are made in a <b>Machine Shop</b>. Drag out a small one beside the garage.'
-    if (!has('cnc')) return 'Put a <b>Lathe & Welder</b> in the Machine Shop for chassis and engine parts.'
-    if (!has('trim')) return 'Add a <b>Finishing Bench</b> to shape bodywork.'
-    if (!has('kbench')) return 'A <b>Test Bench</b> proves a design before you build it. Untested parts are a gamble.'
-    if (!role('machinist')) return 'Hire a <b>Machinist</b> to make the parts.'
-    if (!role('mechanic')) return 'Hire a <b>Mechanic</b> to fit parts and repair the karts.'
-    if (s.sponsors.length < 2 && s.offers.length) return 'Money is tight early on: sign a sponsor in <b>Sponsors</b>.'
-    if (nl && s.tier >= nl.tier && s.money > nl.cost * 1.4) return `You can afford bigger premises: see <b>Goals</b> for the ${nl.name}.`
-    if (!has('pit')) return 'A <b>Pit-Stop Rig</b> in the Race Bay lets mechanics drill stops: seconds gained on Sunday.'
-    if (!has('train')) return 'A <b>Training Room</b> turns idle time into skill.'
+    const open = s.projects.filter(p => p.state !== 'done')
+    if (Object.values(s.wis).some(w => w.kind === 'part' && w.state === 'done' && w.car < 0)) return 'A part is finished: <b>drag its icon onto a kart</b> to fit it.'
+    if (s.sponsors.length < 1 && s.offers.length) return 'Sign a sponsor in <b>Team</b>: they pay after every race.'
+    if (!has('rest')) return 'Your people need a break: build a <b>Staff Room</b> and put a canteen table in it.'
+    if (!has('wc')) return 'Add a small <b>Washroom</b> with a toilet, or the mood drops.'
+    if (!open.length) return 'Open <b>Car</b> and start an upgrade. Each one earns 💡 design and 🔧 quality points.'
+    if (!role('designer')) return 'Hire a <b>design engineer</b> in Talent so designs get drawn.'
+    if (!role('mechanic')) return 'Hire a <b>mechanic</b> in Talent to build and fit parts.'
+    if (!Object.values(s.items).some(i => i.def === 'toolchest')) return 'A <b>Tool Chest</b> in the garage: better tools, more 🔧 quality points.'
+    if (!Object.values(s.items).some(i => i.def === 'cad' || i.def === 'cad2') && s.money > 8000) return 'Swap the drawing board for a <b>CAD Desk</b>: more 💡 design points.'
+    if (!has('kbench') && s.money > 9000) return 'A <b>Test Bench</b> gives missed 💡 design points a second chance.'
+    if (nl && s.tier >= nl.tier && s.money > nl.cost * 1.4) return `You can afford bigger premises: open <b>Land</b> for the ${nl.name}.`
+    if (!has('train') && s.money > 15000) return 'A <b>Training Room</b> turns idle time into skill.'
     return null
   }
-  if (nl && s.tier >= nl.tier && s.money > nl.cost * 1.4) return `You can afford bigger premises: see <b>Goals</b> for the ${nl.name}.`
-  if (!s.projects.length && !s.cars.some(c => AREAS.some(a => c.fits[a.id].length))) return 'Open <b>Upgrades</b> and start your first aero upgrade.'
-  if (!role('designer')) return 'Hire a <b>Designer</b> in Staff so designs get drawn.'
-  if (!has('cad')) return 'Designers need a <b>CAD Desk</b> in a Design Office.'
+  if (nl && s.tier >= nl.tier && s.money > nl.cost * 1.4) return `You can afford bigger premises: open <b>Land</b> for the ${nl.name}.`
+    if (!has('pit')) return 'A <b>Pit-Stop Rig</b> in the Race Bay lets mechanics drill stops: seconds gained on Sunday.'
+  if (!role('designer')) return 'Hire a <b>design engineer</b> in Talent so designs get drawn.'
+  if (!has('cad')) return 'Design engineers need a <b>CAD Desk</b> in a Design Office.'
   if (!room('clean')) return 'Carbon parts start in a <b>Clean Room</b>. Drag one out, away from the machines.'
   if (!has('layup')) return 'Put a <b>Lay-up Table</b> in the Clean Room.'
   if (!room('machine')) return 'Build a <b>Machine Shop</b> for the autoclave, CNC and finishing bench.'
@@ -65,7 +101,7 @@ export function nextHint(s: State, g: Game): string | null {
   if (!role('mechanic')) return 'Hire a <b>Mechanic</b> to fit parts to the cars.'
   if (!has('rest')) return 'Staff need a <b>Canteen</b> with a table to rest.'
   if (!has('pit')) return 'A <b>Pit-Stop Rig</b> in the Race Bay lets mechanics drill stops: seconds gained on Sunday.'
-  if (s.sponsors.length < 2 && s.offers.length) return 'Money is tight early on: sign a sponsor in <b>Sponsors</b>.'
+  if (s.sponsors.length < 2 && s.offers.length) return 'Money is tight early on: sign a sponsor in <b>Team</b>.'
   if (!has('qc')) return 'An <b>Inspection Lab</b> catches faulty parts before they cost you a race.'
   if (!has('tunnel') && s.money > 160000 * Math.sqrt(team.tier(s).money)) return 'A <b>Wind Tunnel</b> proves aero designs, so far more of each upgrade reaches the track.'
   void g
@@ -109,7 +145,7 @@ export class UI {
   root: HTMLElement
   constructor(private g: Game) {
     this.root = document.getElementById('ui')!
-    this.root.innerHTML = `<div id="labels"></div><div id="top"></div><div id="dock"></div><div id="hint"></div><div id="palette"></div><div id="rail"></div><div id="panel"></div><div id="toasts"></div><div id="modal"></div><div id="title"></div><div id="race"></div>`
+    this.root.innerHTML = `<div id="labels"></div><div id="top"></div><div id="dock"></div><div id="hint"></div><div id="wip"></div><div id="palette"></div><div id="rail"></div><div id="panel"></div><div id="toasts"></div><div id="modal"></div><div id="title"></div><div id="race"></div>`
     this.root.addEventListener('click', e => {
       const el = (e.target as HTMLElement).closest('[data-a]') as HTMLElement | null
       if (!el || (el as HTMLButtonElement).disabled) return
@@ -135,7 +171,7 @@ export class UI {
 
   render(_force = false) {
     const g = this.g, s = g.s
-    if (!s) { this.renderTitle(); for (const id of ['top', 'dock', 'hint', 'palette', 'rail', 'panel', 'modal']) this.set(id, ''); return }
+    if (!s) { this.renderTitle(); for (const id of ['top', 'dock', 'hint', 'wip', 'palette', 'rail', 'panel', 'modal']) this.set(id, ''); return }
     this.set('title', '')
     // news -> toasts
     if (s.log.length && this.seenLog !== s.log.length + s.log[0].text.length) {
@@ -144,8 +180,15 @@ export class UI {
       this.seenLog = s.log.length + l.text.length
     }
     this.renderTop(s); this.renderDock(); this.renderRail(s); this.renderPalette(s); this.renderPanel(s); this.renderModal(s)
+    const guide = guideSteps(s)
     const hint = g.tool.kind !== 'none' ? g.toolHelp() : nextHint(s, g)
-    this.set('hint', hint ? `<div class="hint ${g.tool.kind !== 'none' ? 'tool' : ''}">${g.tool.kind !== 'none' ? '' : '💡 '}${hint}${g.tool.kind !== 'none' ? ` ${btn('tool:none', 'Done', 'small')}` : ''}</div>` : '')
+    if (g.tool.kind !== 'none') this.set('hint', `<div class="hint tool">${hint} ${btn('tool:none', 'Done', 'small')}</div>`)
+    else if (guide && guide.at < guide.steps.length) {
+      const st = guide.steps[guide.at]
+      this.set('hint', `<div class="hint guide"><div class="gtop"><small>GETTING STARTED · ${guide.at + 1} of ${guide.steps.length}</small><span class="gticks">${guide.steps.map((_, i) => `<i class="${i < guide.at ? 'd' : i === guide.at ? 'a' : ''}"></i>`).join('')}</span></div>
+        <b>${st.title}</b><div>${st.text}</div>${st.act ? `<div class="tools">${btn(st.act, st.label ?? 'Go', 'small on')}</div>` : ''}</div>`)
+    } else this.set('hint', hint ? `<div class="hint">💡 ${hint}</div>` : '')
+    this.renderWip(s)
     const now = performance.now()
     this.toasts = this.toasts.filter(t => t.until > now)
     this.set('toasts', this.toasts.map(t => `<div class="toast ${t.tone}">${esc(t.text)}</div>`).join(''))
@@ -156,7 +199,7 @@ export class UI {
     const raced = s.raceWeekend && s.lastRace && dow(s) === 6 && hour(s) >= 14
     const raceChip = raced ? `<div class="chip" data-a="tab:season">🏁 ${esc(s.lastRace!.text)} · cars home Monday</div>` : s.raceWeekend ? `<div class="chip hot">🏁 Race weekend: ${tr ? esc(tr.name) : ''}</div>`
       : tr ? `<div class="chip ${dtr <= 2 ? 'hot' : ''}" data-a="tab:season">🏁 R${s.round + 1}/${s.calendar.length} ${esc(tr.place)} · ${dtr <= 6 ? `truck leaves ${dtr <= 2 ? (dtr === 2 ? 'today 18:00' : 'gone') : 'in ' + (dtr - 2) + 'd'}` : `in ${dtr}d`}</div>`
-        : `<div class="chip">Off-season</div>`
+        : `<div class="chip" data-a="tab:season">${s.entered ? 'Off-season' : '🏁 Not racing yet'}</div>`
     const al = s.alerts.length
     this.set('top', `
       <div class="chip money ${s.money < 0 ? 'bad' : ''}" data-a="tab:money">${fmtMoney(s.money)}${s.debt ? `<small>debt ${fmtMoney(s.debt)}</small>` : ''}</div>
@@ -173,16 +216,32 @@ export class UI {
   private renderDock() {
     const g = this.g, t = g.tool.kind
     const b = (a: string, ic: string, label: string, on: boolean) => `<button class="dbtn ${on ? 'on' : ''}" data-a="${a}"><span>${ic}</span>${label}</button>`
-    this.set('dock', `
-      ${b('tool:room', '🧱', 'Rooms', t === 'room')}${b('tool:item', '🪑', 'Equip', t === 'item' || t === 'move')}${b('tool:door', '🚪', 'Door', t === 'door')}${b('tool:window', '🪟', 'Window', t === 'window')}${b('tool:erase', '🧨', 'Remove', t === 'erase')}
-      <hr>
+    this.set('dock', `<h5>Build</h5>
+      ${b('tool:room', '🧱', 'Rooms', t === 'room')}${b('tool:item', '🪑', 'Equip', t === 'item' || t === 'move')}${b('tool:door', '🚪', 'Door', t === 'door')}${b('tool:window', '🪟', 'Window', t === 'window')}${b('tool:erase', '🧨', 'Remove', t === 'erase')}${team.scen(g.s!).lands ? b('tab:premises', '🏠', 'Land', g.tab === 'premises') : ''}
+      <hr><h5>View</h5>
       ${b('overlay:noise', '🔊', 'Noise', g.stage.overlay === 'noise')}${b('overlay:dust', '🌫️', 'Dust', g.stage.overlay === 'dust')}${b('walls', '🧱', g.stage.wallsUp ? 'Walls up' : 'Walls low', g.stage.wallsUp)}${b('rotcam', '🔄', 'Turn', false)}`)
   }
 
   private renderRail(s: State) {
     const g = this.g
-    const medals = s.medals.length
-    this.set('rail', TABS.map(([id, ic, label]) => `<button class="rbtn ${g.tab === id ? 'on' : ''}" data-a="tab:${id}"><span>${ic}</span>${label}${id === 'goals' && medals ? `<em>${medals}</em>` : ''}${id === 'sponsors' && s.offers.length ? `<em>${s.offers.length}</em>` : ''}</button>`).join(''))
+    const waiting = Object.values(s.wis).filter(w => w.kind === 'part' && w.state === 'done' && w.car < 0).length
+    const badge: Record<string, number> = { car: waiting, team: s.offers.length + (s.entered ? 0 : 0), talent: 0, staff: 0 }
+    this.set('rail', MENUS.map(m => `<button class="rbtn ${menuOf(g.tab)?.id === m.id ? 'on' : ''}" data-a="menu2:${m.id}"><span>${m.icon}</span>${m.name}${badge[m.id] ? `<em>${badge[m.id]}</em>` : ''}</button>`).join(''))
+  }
+
+  /** work in progress: what is being designed or built right now, and how it is going */
+  private renderWip(s: State) {
+    const live = s.projects.filter(p => p.state !== 'done').slice(0, 2)
+    if (!live.length || s.pendingRace) { this.set('wip', ''); return }
+    this.set('wip', live.map(p => {
+      const wis = team.partsOf(s, p.id).filter(w => w.kind === 'part')
+      const steps = wis.reduce((t, w) => t + stepsOf(w).length, 0), doneSteps = wis.reduce((t, w) => t + (w.state === 'done' ? stepsOf(w).length : w.step), 0)
+      const phase = p.state === 'design' ? 'Designing' : p.state === 'test' ? 'Testing' : wis.every(w => w.state === 'done') ? 'Ready to fit' : 'Building'
+      const prog = p.state === 'design' ? p.pts / p.need : p.state === 'test' ? 0.5 : steps ? doneSteps / steps : 0
+      const q = wis.length ? Math.max(...wis.map(w => w.q)) : 0
+      return `<div class="wipcard" data-a="tab:upgrades"><div class="arow"><b>${AREA[p.area].icon} ${esc(p.name)}</b><small>${phase}</small></div>${bar(prog, 1)}
+        <div class="wrow">${dots(p.d, p.dMax, '💡')}${p.state === 'build' ? dots(q, wis[0]?.qMax ?? p.dMax, "🔧") : `<span class="dots muted">🔧 ${p.state === 'design' ? 'after design' : 'after testing'}</span>`}</div></div>`
+    }).join(''))
   }
 
   private renderPalette(s: State) {
@@ -215,6 +274,8 @@ export class UI {
     else if (g.tab === 'upgrades') html = this.pUpgrades(s)
     else if (g.tab === 'cars') html = this.pCars(s)
     else if (g.tab === 'staff') html = this.pStaff(s)
+    else if (g.tab === 'engineers' || g.tab === 'mechanics' || g.tab === 'drivers') html = this.pTalent(s, g.tab)
+    else if (g.tab === 'premises') html = this.pPremises(s)
     else if (g.tab === 'sponsors') html = this.pSponsors(s)
     else if (g.tab === 'tech') html = this.pTech(s)
     else if (g.tab === 'stores') html = this.pStores(s)
@@ -224,7 +285,9 @@ export class UI {
     else if (g.tab === 'log') html = this.pLog(s)
     else if (g.tab === 'alerts') html = this.pAlerts(s)
     this.el('panel').classList.toggle('open', !!html)
-    this.set('panel', html ? `<div class="phead">${html.split('<!--body-->')[0]}${btn('tab:', '✕', 'icon')}</div><div class="scroll">${html.split('<!--body-->')[1] ?? ''}</div>` : '')
+    const m = menuOf(g.tab)
+    const pages = m && m.pages.length > 1 ? `<div class="pages scrollx">${m.pages.map(([id, n]) => `<button class="cat ${g.tab === id ? 'on' : ''}" data-a="page:${id}">${id === 'cars' && team.tier(s).kart ? 'Garage' : n}</button>`).join('')}</div>` : ''
+    this.set('panel', html ? `<div class="phead">${m ? `<h3>${m.icon} ${m.name}</h3>` : html.split('<!--body-->')[0]}${btn('tab:', '✕', 'icon')}</div>${pages}<div class="scroll">${html.split('<!--body-->')[1] ?? ''}</div>` : '')
   }
 
   private pAlerts(s: State) {
@@ -233,51 +296,60 @@ export class UI {
 
   private pGoals(s: State) {
     const sc = team.scen(s)
-    const nl = team.nextLand(s), cur = sc.lands?.[s.land]
-    const premises = cur ? `<h4>Premises</h4><div class="box"><div class="arow"><b>🏠 ${cur.name}</b><span class="muted">${cur.w}×${cur.d} tiles</span></div>
-      ${nl ? `<div class="line"><span>Next: <b>${nl.name}</b> (${nl.w}×${nl.d})</span><span>${fmtMoney(nl.cost)}</span></div><small class="muted">${esc(nl.blurb)}</small>
-      <div class="tools">${btn('buyland', s.tier < nl.tier ? `Needs ${TIERS[nl.tier - 1].name}` : 'Move in', 'small', s.tier < nl.tier || s.money < nl.cost)}</div>` : '<small class="muted">The biggest site there is.</small>'}</div>` : ''
     const ladder = sc.promotion ? `<h4>The ladder</h4>${TIERS.map(t => `<div class="line ${t.id === s.tier ? '' : 'muted'}"><span>${t.id < s.tier ? '✓' : t.id === s.tier ? '▶' : '·'} ${t.name}</span><span>${t.id === s.tier ? 'you are here' : ''}</span></div>`).join('')}<p class="muted">Finish a season first or second to move up.</p>` : ''
-    return `<h3>${sc.icon} ${sc.name}</h3><!--body--><p>${esc(sc.brief)}</p>${premises}
+    return `<h3>${sc.icon} ${sc.name}</h3><!--body--><p>${esc(sc.brief)}</p>
       ${sc.goals.map(gl => { const p = team.goalProgress(s, gl); const got = s.medals.includes(gl.medal); return `<div class="box goal ${got ? 'done' : ''}"><div class="medal ${gl.medal}">${got ? '✓' : ''}</div><div><b>${gl.title}</b><div>${gl.text}</div><small>${got ? 'Achieved' : p.label}</small></div></div>` }).join('')}
-      ${ladder}<p class="muted">${sc.seasons < 90 ? `Season ${Math.min(s.season, sc.seasons)} of ${sc.seasons}.` : 'No deadline.'} ${sc.noiseLimit ? `Noise limit at the fence: ${sc.noiseLimit} dB (now ${Math.round(s.noiseBoundary)}).` : ''} ${sc.budgetCap ? `Development cap: ${fmtMoney(sc.budgetCap)} a season.` : ''}</p>`
+      ${ladder}<p class="muted">${sc.seasons < 90 ? `Season ${Math.min(s.season, sc.seasons)} of ${sc.seasons}.` : ''} ${sc.noiseLimit ? `Noise limit at the fence: ${sc.noiseLimit} dB (now ${Math.round(s.noiseBoundary)}).` : ''} ${sc.budgetCap ? `Development cap: ${fmtMoney(sc.budgetCap)} a season.` : ''}</p>`
+  }
+
+  private pPremises(s: State) {
+    const sc = team.scen(s), nl = team.nextLand(s), cur = sc.lands?.[s.land]
+    if (!cur) return ''
+    return `<h3>🏠 Land</h3><!--body-->
+      <div class="box on"><div class="arow"><b>${cur.name}</b><span class="muted">${cur.w}×${cur.d} tiles</span></div><small class="muted">${esc(cur.blurb)}</small></div>
+      ${nl ? `<h4>Move up</h4><div class="box"><div class="arow"><b>${nl.name}</b><span>${fmtMoney(nl.cost)}</span></div><small class="muted">${nl.w}×${nl.d} tiles. ${esc(nl.blurb)}</small>
+      <div class="tools">${btn('buyland', s.tier < nl.tier ? `Needs ${TIERS[nl.tier - 1].name}` : 'Move in', 'small', s.tier < nl.tier || s.money < nl.cost)}</div></div>` : '<p class="muted">The biggest site there is.</p>'}
+      <p class="muted">Everything you have built stays where it is. The fence simply moves out.</p>`
   }
 
   private pUpgrades(s: State) {
-    const cap = team.capLeft(s)
+    const cap = team.capLeft(s), kart = !!team.tier(s).kart, veh = kart ? 'Kart' : 'Car'
+    const built = s.cars.some(c => c.built)
     const areaRows = AREAS.map(a => {
       const open = team.areaOpen(s, a.id)
-      const l0 = team.carLevel(s, 0, a.id), l1 = team.carLevel(s, 1, a.id)
-      return `<div class="box area"><div class="arow"><b>${a.icon} ${a.name}</b><span class="muted">Car 1: ${l0} · Car 2: ${l1} ms</span></div>
-        ${open ? `<div class="row3">${SIZES.map(z => btn(`proj:${a.id}:${z.id}`, `${z.name}<small>${fmtMoney(team.projectCost(s, z.id))} · ~${z.gain} ms</small>`, 'stack', s.money < team.projectCost(s, z.id))).join('')}</div>` : `<small class="muted">🔒 Needs the ${a.id === 'power' ? 'Powertrain Programme' : 'Systems Department'} in Tech</small>`}</div>`
+      return `<div class="box area"><div class="arow"><b>${a.icon} ${a.name}</b><span class="muted">${s.cars.map((_, c) => `${veh} ${c + 1}: ${team.carLevel(s, c, a.id)}`).join(' · ')} ms</span></div>
+        ${open ? `<div class="row3">${SIZES.map(z => btn(`proj:${a.id}:${z.id}`, `${z.name}<small>${fmtMoney(team.projectCost(s, z.id))} · up to ${z.gain} ms</small><small>${z.bub}💡 ${z.bub}🔧</small>`, 'stack', !built || s.money < team.projectCost(s, z.id))).join('')}</div>` : `<small class="muted">🔒 Needs the ${a.id === 'power' ? 'Powertrain Programme' : 'Systems Department'} in Research</small>`}</div>`
     }).join('')
     const projs = s.projects.filter(p => p.state !== 'done').map(p => {
       const a = AREA[p.area], wis = team.partsOf(s, p.id)
       let body = ''
-      if (p.state === 'design') body = `${bar(p.pts, p.need)}<small>Design ${Math.round(p.pts)}/${p.need} · ${p.skipTest ? 'will skip testing' : team.canTest(s, p.area) ? `then ${team.testName(s, p.area).toLowerCase()} test` : `no ${team.testName(s, p.area).toLowerCase()}: will go untested`}</small>`
+      if (p.state === 'design') body = `${bar(p.pts, p.need)}<small>Designing · ${p.skipTest ? 'will skip testing' : team.canTest(s, p.area) ? `then a ${team.testName(s, p.area).toLowerCase()} test` : `no ${team.testName(s, p.area).toLowerCase()}: no second chance for missed points`}</small>`
       else if (p.state === 'test') { const wi = wis[0]; body = `<small>Testing: ${wi ? `${stepsOf(wi)[wi.step]?.label ?? ''} (${wi.state === 'working' ? 'in progress' : 'waiting'})` : ''}</small>` }
-      else body = wis.map(w => `<div class="wi"><span>${w.car >= 0 ? `Car ${w.car + 1}` : 'Spare'}</span><span class="steps">${stepsOf(w).map((st, i) => `<i class="${i < w.step ? 'd' : i === w.step && w.state !== 'done' ? (w.state === 'working' || w.state === 'auto' ? 'a' : 'w') : w.state === 'done' ? 'd' : ''}" title="${st.label}"></i>`).join('')}</span><small>${w.state === 'done' ? 'ready to fit' : (stepsOf(w)[w.step]?.label ?? '') + (w.state === 'working' || w.state === 'auto' ? '' : ' (waiting)')}</small></div>`).join('')
-      const gain = p.state === 'design' ? `~${p.nominal} ms hoped` : p.revealed ? `<b class="good">${p.gain} ms</b> proven` : p.testQ < 0 && p.state !== 'test' ? `~${p.nominal} ms <span class="warn">untested</span>` : `~${p.nominal} ms hoped`
-      return `<div class="box proj ${p.launch ? 'on' : ''}"><div class="arow"><b>${a.icon} ${esc(p.name)}</b><span>${gain}</span></div>${p.launch ? '<small class="warn">New car: get it on before round 1</small>' : ''}${body}
-        <div class="tools">${p.state === 'design' || p.state === 'test' ? `<span class="muted">Parts:</span>${btn(`copies:${p.id}:-1`, '−', 'small')}<b>${p.copies}</b>${btn(`copies:${p.id}:1`, '+', 'small')}` : btn(`copies:${p.id}:1`, '+ spare', 'small')}
-        ${p.state === 'design' ? btn(`skiptest:${p.id}`, p.skipTest ? 'Test it' : 'Skip test', 'small') : p.state === 'test' ? btn(`skiptest:${p.id}`, 'Skip test', 'small') : ''}
-        ${p.state === 'design' ? btn(`projup:${p.id}`, '↑', 'small', false, 'Design this first') : ''}${btn(`cancel:${p.id}`, 'Cancel', 'small danger')}</div></div>`
+      else body = wis.map(w => `<div class="wi"><span>${w.state === 'done' ? (w.car >= 0 ? `→ ${veh} ${w.car + 1}` : 'Ready') : 'Part'}</span><span class="steps">${stepsOf(w).map((st, i) => `<i class="${i < w.step ? 'd' : i === w.step && w.state !== 'done' ? (w.state === 'working' || w.state === 'auto' ? 'a' : 'w') : w.state === 'done' ? 'd' : ''}" title="${st.label}"></i>`).join('')}</span><small>${dots(w.q, w.qMax, '🔧')} ${w.state === 'done' ? `<b class="good">+${team.partGain(p, w.q, w.qMax)} ms</b>` : ''}</small></div>
+        ${w.state === 'done' && w.car < 0 ? `<div class="tools"><span class="muted">Drag its icon onto a ${veh.toLowerCase()}, or:</span>${team.carsWanting(s, p.id).map(c => btn(`assign:${w.id}:${c}`, `Fit to ${veh} ${c + 1}`, 'small on')).join('')}</div>` : ''}`).join('')
+      return `<div class="box proj ${p.launch ? 'on' : ''}"><div class="arow"><b>${a.icon} ${esc(p.name)}</b><span>up to ${p.nominal} ms</span></div>
+        <div class="wrow">${dots(p.d, p.dMax, '💡')}<small class="muted">${p.dRolled < p.dMax ? `${p.dMax - p.dRolled} still to come` : 'design points'}</small></div>${body}
+        <div class="tools">${p.state === 'design' && !p.first ? btn(`skiptest:${p.id}`, p.skipTest ? 'Test it' : 'Skip test', 'small') : p.state === 'test' ? btn(`skiptest:${p.id}`, 'Skip test', 'small') : ''}
+        ${p.state === 'build' && !p.first && team.unstarted(s, p.id).length ? btn(`supplier:${p.id}`, `Buy from a supplier ${fmtMoney(team.supplierCost(s) * team.unstarted(s, p.id).length)}`, 'small', false, 'Delivered at once, but only middling quality') : ''}
+        ${p.state === 'design' && !p.first ? btn(`projup:${p.id}`, '↑', 'small', false, 'Design this first') : ''}${p.first ? '' : btn(`cancel:${p.id}`, 'Cancel', 'small danger')}</div></div>`
     }).join('')
-    const done = s.projects.filter(p => p.state === 'done')
-    return `<h3>Upgrades</h3><!--body-->
+    const done = s.projects.filter(p => p.state === 'done' && !p.first)
+    return `<h3>Develop</h3><!--body-->
       ${cap !== null ? `<div class="box ${cap < 50000 ? 'warn' : ''}">Budget cap left this season: <b>${fmtMoney(cap)}</b></div>` : ''}
       <h4>In progress</h4>${projs || '<p class="muted">Nothing in the works. Start one below.</p>'}
-      <h4>Start an upgrade</h4>${areaRows}
-      <p class="muted">${team.tier(s).kart ? 'Karts are simple: parts are made on the lathe and finishing bench.' : 'Cars need a clean room, autoclave and machines.'} Design → test → build parts → fit. Designers work on the top design first. A lap is won in milliseconds: 100 ms is a good upgrade.</p>
-      ${done.length ? `<h4>On the cars</h4>${done.map(p => `<div class="line"><span>${AREA[p.area].icon} ${esc(p.name)}</span><span>${p.gain} ms · car ${p.fitted.map(c => c + 1).sort().join(' & ')}</span></div>`).join('')}` : ''}`
+      <h4>Start an upgrade</h4>${built ? '' : '<p class="muted">Build your first kart before improving it.</p>'}${areaRows}
+      <p class="muted">💡 Design points come from your engineers and their desks. 🔧 Quality points come from whoever builds the part and their tools. Every point makes the part faster.</p>
+      ${done.length ? `<h4>On the ${veh.toLowerCase()}s</h4>${done.map(p => `<div class="line"><span>${AREA[p.area].icon} ${esc(p.name)}</span><span>${dots(p.d, p.dMax, '💡')} +${p.gain} ms</span></div>`).join('')}` : ''}`
   }
 
   private pCars(s: State) {
-    const tr = team.nextTrack(s), t = team.tier(s)
+    const tr = team.nextTrack(s), t = team.tier(s), veh = t.kart ? 'Kart' : 'Car'
+    const ready = Object.values(s.wis).filter(w => w.kind === 'part' && w.state === 'done' && w.car < 0)
     const cars = s.cars.map((car, c) => {
       const d = team.driverOf(s, c), dv = d?.drv
+      if (!car.built) return `<div class="box"><div class="arow"><b>${veh} ${c + 1}</b><span class="warn">Not built yet</span></div><small class="muted">Design it, build it, then drag it onto a stand.</small></div>`
       const rel = team.carReliability(s, c)
-      return `<div class="box"><div class="arow"><b>Car ${c + 1} · ${d ? esc(d.name) : 'no driver'}</b><span>${car.home ? (bayOf(s, c) ? 'In its bay' : '<span class="bad">No bay!</span>') : 'At the circuit'}</span></div>
+      return `<div class="box"><div class="arow"><b>${veh} ${c + 1} · ${d ? esc(d.name) : '<span class="bad">no driver</span>'}</b><span>${car.home ? (bayOf(s, c) ? 'In its bay' : '<span class="bad">No bay!</span>') : 'At the circuit'}</span></div>
         ${AREAS.filter(a => team.areaOpen(s, a.id) || a.id === 'aero' || a.id === 'chassis').map(a => `<div class="line"><span>${a.icon} ${a.name}</span><span>${team.carLevel(s, c, a.id)} ms</span></div>`).join('')}
         <div class="line"><span>Reliability</span><span class="${rel < 0.85 ? 'bad' : ''}">${Math.round(rel * 100)}%</span></div>
         <div class="line"><span>Service</span><span>${car.serviced && car.damage <= 0 ? '<span class="good">Ready</span>' : car.damage > 0 ? `<span class="bad">Damaged: ${car.damage} h repair, about ${fmtMoney(car.damage * 1500 * t.money)}</span>` : '<span class="warn">Needs its service</span>'}</span></div>
@@ -285,31 +357,45 @@ export class UI {
         ${car.lost.map((l, i) => `<div class="line warn"><span>Lost in crash: ${AREA[l.area].name} part</span>${btn(`rebuild:${c}:${i}`, 'Rebuild', 'small')}</div>`).join('')}
         <div class="tools"><span class="muted">Race plan:</span>${btn(`stops:${c}`, s.strategy.stops[c] === 1 ? 'One stop' : 'Two stops', 'small')}${btn(`push:${c}`, s.strategy.push[c] ? 'Engine: push' : 'Engine: normal', 'small ' + (s.strategy.push[c] ? 'on' : ''), false, 'Push: quicker, more likely to break')}</div></div>`
     }).join('')
-    return `<h3>${t.kart ? 'Karts' : 'Cars'}</h3><!--body-->
-      <div class="box"><div class="line"><span>This season's concept</span><span><b>${team.CONCEPTS[s.concept].name}</b></span></div><small class="muted">${team.CONCEPTS[s.concept].blurb}. Chosen each winter with the new car.</small></div>
-      <div class="box"><div class="line"><span>Setup for ${tr ? esc(tr.place) : 'next race'}</span><span>${bar(s.setup, 100)}</span></div>
-      <div class="line"><span>Pit stop</span><span><b>${team.pitTime(s).toFixed(2)} s</b> (crew drill ${Math.round(s.pitSkill)}%)</span></div>
-      <small class="muted">Setup comes from engineers at telemetry desks; circuit knowledge from the simulator; pit stops from the pit-stop rig. All three fade after each race.</small></div>
+    return `<h3>Garage</h3><!--body-->
+      ${ready.length ? `<h4>Parts ready to fit</h4>${ready.map(w => { const p = s.projects.find(x => x.id === w.proj); return p ? `<div class="box on"><div class="arow"><b>${AREA[w.area].icon} ${esc(p.name)}</b><span class="good">+${team.partGain(p, w.q, w.qMax)} ms</span></div><div class="tools">${team.carsWanting(s, p.id).map(c => btn(`assign:${w.id}:${c}`, `Fit to ${veh} ${c + 1}`, 'small on')).join('') || '<small class="muted">A spare</small>'}</div></div>` : '' }).join('')}` : ''}
       ${cars}
-      <h4>Engine supply</h4>${t.engine.map((e, i) => `<div class="box pick ${s.engine === i ? 'on' : ''}"><div><b>${e.name}</b><small>${e.level >= 0 ? '+' : ''}${e.level} ms · ${fmtMoney(e.fee)} a race</small></div>${s.engine === i ? '<span class="good">In the car</span>' : btn(`engine:${i}`, 'Switch', 'small', s.raceWeekend)}</div>`).join('')}
-      <h4>Driver market</h4>${s.driverMarket.map(d => `<div class="box"><div class="arow"><b>${esc(d.name)}</b><span>${Math.round(d.drv!.skill)} ms pace · ${d.drv!.age}</span></div><small>${fmtMoney(d.drv!.fee)} a race · crash risk ${Math.round(d.drv!.crash * 100)}% · qualifying ${d.drv!.quali >= 0 ? '+' : ''}${d.drv!.quali}</small><div class="tools">${btn(`driver:${d.id}:0`, 'Sign for car 1', 'small')}${btn(`driver:${d.id}:1`, 'Sign for car 2', 'small')}</div></div>`).join('')}`
+      <div class="box"><div class="line"><span>Fit new parts automatically</span>${btn('autofit', s.autoFit ? 'On' : 'Off', 'small ' + (s.autoFit ? 'on' : ''))}</div><small class="muted">Off: drag each finished part onto the car you want.</small></div>
+      <div class="box"><div class="line"><span>This season's concept</span><span><b>${team.CONCEPTS[s.concept].name}</b></span></div>
+      <div class="line"><span>Setup for ${tr ? esc(tr.place) : 'next race'}</span><span>${bar(s.setup, 100)}</span></div>
+      <div class="line"><span>Pit stop</span><span><b>${team.pitTime(s).toFixed(2)} s</b> (crew drill ${Math.round(s.pitSkill)}%)</span></div>
+      <small class="muted">Setup: race engineers at telemetry desks. Pit stops: mechanics on a pit-stop rig.</small></div>
+      <h4>Engine supply</h4>${t.engine.map((e, i) => `<div class="box pick ${s.engine === i ? 'on' : ''}"><div><b>${e.name}</b><small>${e.level >= 0 ? '+' : ''}${e.level} ms · ${fmtMoney(e.fee)} a race</small></div>${s.engine === i ? '<span class="good">In use</span>' : btn(`engine:${i}`, 'Switch', 'small', s.raceWeekend)}</div>`).join('')}`
+  }
+
+  private people(s: State, roles: RoleId[]) {
+    const mine = roles.map(rid => {
+      const r = ROLE[rid], list = team.staffOf(s, rid)
+      return `<div class="box"><div class="arow"><b><i class="dot" style="background:${r.shirt}"></i>${r.name}s</b><span>${list.length}</span></div><small class="muted">${r.blurb}</small>
+        ${list.map(a => `<div class="line person"><span data-a="focus:${a.id}">${moodFace(a.mood)} ${esc(a.name)} ${stars(a.skill)}</span><span><small>${describe(s, a)}</small> ${btn(`fire:${a.id}`, '✕', 'small danger', false, 'Let go (two days\' pay)')}</span></div>`).join('')}</div>`
+    }).join('')
+    const pool = s.applicants.filter(a => roles.includes(a.role as RoleId))
+    const hire = pool.map(a => `<div class="box pick"><div><b><i class="dot" style="background:${ROLE[a.role as RoleId].shirt}"></i>${ROLE[a.role as RoleId].name}</b> ${stars(a.skill)}<small>${esc(a.name)} · ${fmtMoney(a.wage)}/day · ${fmtMoney(a.wage * 3)} to sign</small></div>${btn(`hire:${a.id}`, 'Hire', 'small on', s.money < a.wage * 3)}</div>`).join('')
+    return `<h4>Available to hire</h4>${hire || '<p class="muted">Nobody today. New faces turn up most mornings.</p>'}<h4>On the team</h4>${mine}`
+  }
+
+  private pTalent(s: State, page: string) {
+    if (page === 'engineers') return `<h3>Engineers</h3><!--body--><p class="muted">Design engineers earn 💡 design points. Race engineers run tests and set the car up.</p>${this.people(s, ['designer', 'engineer'])}`
+    if (page === 'mechanics') return `<h3>Mechanics</h3><!--body--><p class="muted">Mechanics build karts, fit parts, repair damage and change tyres on Sunday. Their skill earns 🔧 quality points.</p>${this.people(s, ['mechanic'])}`
+    const veh = team.tier(s).kart ? 'Kart' : 'Car'
+    const seats = s.cars.map((car, c) => { const d = team.driverOf(s, c); return `<div class="box"><div class="arow"><b>${veh} ${c + 1}</b><span>${d ? esc(d.name) : '<span class="warn">Seat empty</span>'}</span></div>${d?.drv ? `<small>${Math.round(d.drv.skill)} ms pace · ${fmtMoney(d.drv.fee)} a race · crash risk ${Math.round(d.drv.crash * 100)}%</small>` : ''}</div>` }).join('')
+    return `<h3>Drivers</h3><!--body--><p class="muted">Pace is lap time the driver finds on their own. Paid per race.</p>${seats}
+      <h4>Driver market</h4>${s.driverMarket.map(d => `<div class="box"><div class="arow"><b>${esc(d.name)}</b><span>${Math.round(d.drv!.skill)} ms pace · age ${d.drv!.age}</span></div><small>${fmtMoney(d.drv!.fee)} a race · ${fmtMoney(d.drv!.fee * 2)} to sign · crash risk ${Math.round(d.drv!.crash * 100)}% · qualifying ${d.drv!.quali >= 0 ? '+' : ''}${d.drv!.quali}</small>
+      <div class="tools">${s.cars.map((_, c) => btn(`driver:${d.id}:${c}`, `Sign for ${veh.toLowerCase()} ${c + 1}`, 'small on', s.money < d.drv!.fee * 2)).join('')}</div></div>`).join('')}`
   }
 
   private pStaff(s: State) {
-    const g = this.g
-    const by = ROLES.filter(r => r.id !== 'driver').map(r => {
-      const list = team.staffOf(s, r.id)
-      const open = g.staffOpen === r.id
-      return `<div class="box"><div class="arow click" data-a="staffopen:${r.id}"><b><i class="dot" style="background:${r.shirt}"></i>${r.name}s</b><span>${list.length} ${open ? '▾' : '▸'}</span></div>
-        ${open ? `<small class="muted">${r.blurb}</small>` + list.map(a => `<div class="line person"><span data-a="focus:${a.id}">${moodFace(a.mood)} ${esc(a.name)} ${stars(a.skill)}</span><span><small>${describe(s, a)}</small> ${btn(`fire:${a.id}`, '✕', 'small danger', false, 'Let go (two days\' pay)')}</span></div>`).join('') : ''}</div>`
-    }).join('')
     const wages = s.agents.reduce((t, a) => t + a.wage, 0)
-    return `<h3>Staff</h3><!--body-->
-      <div class="box"><div class="line"><span>Wages</span><span>${fmtMoney(wages)} a day</span></div><div class="line"><span>Hours</span><span>07:00 – ${endHour(s)}:00</span></div>
+    const early = team.tier(s).kart ? '<p class="muted">A kart team needs few of these. Technicians and machinists matter once you build racing cars.</p>' : ''
+    return `<h3>Employees</h3><!--body-->
+      <div class="box"><div class="line"><span>Wages, everyone</span><span>${fmtMoney(wages)} a day</span></div><div class="line"><span>Hours</span><span>07:00 – ${endHour(s)}:00</span></div>
       <div class="tools">${btn('crunch', s.crunch ? 'Crunch is ON (to 22:00)' : 'Call a crunch week', 'small ' + (s.crunch ? 'on' : ''), false, 'Work to 22:00 until Saturday: +35% wages, unhappy staff')}</div></div>
-      <small class="muted">People with nothing to do study in a Training Room and gain stars. A Changing Room with lockers lifts everyone's mood.</small>
-      <h4>Applicants</h4>${s.applicants.map(a => `<div class="box pick"><div><b><i class="dot" style="background:${ROLE[a.role as RoleId].shirt}"></i>${ROLE[a.role as RoleId].name}</b> ${stars(a.skill)}<small>${esc(a.name)} · ${fmtMoney(a.wage)}/day</small></div>${btn(`hire:${a.id}`, 'Hire', 'small', s.money < a.wage * 3)}</div>`).join('')}
-      <h4>Your people</h4>${by}`
+      ${early}${this.people(s, ROLES.map(r => r.id).filter(r => r !== 'driver' && !TALENT.includes(r)))}`
   }
 
   private pSponsors(s: State) {
@@ -344,7 +430,8 @@ export class UI {
     const tr = team.nextTrack(s), st = team.standings(s)
     const wtxt = tr ? (['aero', 'chassis', 'power'] as const).map(k => `${AREA[k].icon} ${Math.round(tr.weights[k] * 100)}%`).join(' · ') : ''
     return `<h3>${team.tier(s).name}</h3><!--body-->${team.scen(s).promotion && s.tier < TIERS.length ? `<p class="muted">Finish first or second to be promoted to ${TIERS[s.tier].name}.</p>` : ''}
-      ${tr ? `<div class="box on"><div class="arow"><b>Round ${s.round + 1}: ${esc(tr.name)}</b><span class="tag">${tr.kind}</span></div><small>What matters here: ${wtxt}</small><small>${s.raceWeekend ? 'The cars are at the circuit. Race on Sunday 14:00.' : `Transporter leaves Friday 18:00. Race in ${team.daysToRace(s)} days.`}</small></div>` : '<div class="box">Season over. The winter break lasts until Monday.</div>'}
+      ${s.entered ? '' : `<div class="box on"><div class="arow"><b>Enter the ${team.tier(s).name}</b><span>${fmtMoney(team.tier(s).entry)}</span></div><small class="muted">${team.tier(s).cars === 1 ? 'One kart a team.' : 'Two cars a team.'} ${s.calendar.length} races. You need a built kart and a driver.</small><div class="tools">${btn('enter', 'Enter the series', 'small on', !s.cars.some(c => c.built && c.driver) || s.money < team.tier(s).entry)}</div></div>`}
+      ${!s.entered ? '' : tr ? `<div class="box on"><div class="arow"><b>Round ${s.round + 1}: ${esc(tr.name)}</b><span class="tag">${tr.kind}</span></div><small>What matters here: ${wtxt}</small><small>${s.raceWeekend ? 'The cars are at the circuit. Race on Sunday 14:00.' : `Transporter leaves Friday 18:00. Race in ${team.daysToRace(s)} days.`}</small></div>` : '<div class="box">Season over. The winter break lasts until Monday.</div>'}
       ${s.lastRace ? `<div class="box"><b>Last race: ${esc(trackById(s.lastRace.trackId).place)}</b><small>${s.lastRace.text} · cars finished ${s.lastRace.pos.map(p => p ? 'P' + p : 'DNF').join(' and ')}</small></div>` : ''}
       <h4>Championship</h4><table class="tbl">${st.map((r, i) => `<tr class="${r.player ? 'me' : ''}"><td>${i + 1}</td><td><i class="dot" style="background:${r.color}"></i>${esc(r.name)}</td><td>${r.points}</td></tr>`).join('')}</table>
       <h4>Calendar</h4>${s.calendar.map((id, i) => { const t = trackById(id); return `<div class="line ${i < s.round ? 'muted' : ''}"><span>${i + 1}. ${esc(t.place)}</span><span>${i < s.round ? 'done' : t.kind}</span></div>` }).join('')}`
@@ -416,10 +503,10 @@ export class UI {
     } else if (g.helpOpen) {
       this.set('modal', `<div class="veil"><div class="dialog wide"><h2>How it works</h2>
         <div class="cols"><div><h4>The season</h4><p>Each winter you choose a concept and your designers draw a <b>new car</b>: build it and fit it before round 1, then upgrade it race by race. Finish in the top two of a career season to move up a series.</p><h4>The week</h4><p>Monday to Friday you develop the cars. The transporter leaves <b>Friday 18:00</b>; whatever is not on the car stays behind. Sunday is race day.</p>
-        <h4>An upgrade</h4><p><b>Design</b> (designers at CAD desks) → <b>Test</b> (tunnel, rig or dyno; optional but wise) → <b>Build</b> (karts: lathe and finishing bench; cars: clean room, autoclave, machines) → <b>Fit</b> (mechanics in the race bay).</p>
+        <h4>An upgrade</h4><p><b>Design</b> (designers at CAD desks) → <b>Test</b> (tunnel, rig or dyno; optional but wise) → <b>Build</b> (karts: a mechanic at a workbench; cars: clean room, autoclave, machines, or buy from a supplier) → <b>Fit</b> (mechanics in the race bay).</p>
         <h4>Why layout matters</h4><p><b>Noise</b> leaks through walls and pours through doors; designers, engineers and drivers work slowly in a racket. <b>Dust</b> drifts through doorways and ruins carbon parts. <b>Distance</b> is time: everything is carried by hand.</p></div>
         <div><h4>Building</h4><p><b>Rooms</b>: pick a type and drag. Start the drag inside a room of the same type to extend it. <b>Remove</b> tears floor out. <b>Door</b> and <b>Window</b>: click a wall.</p>
-        <h4>Controls</h4><p>Drag to move the view · wheel or pinch to zoom · <b>Q/E</b> turn · <b>R</b> rotate an item · <b>Space</b> pause · <b>1 2 3</b> speed · <b>Esc</b> drop the tool · right-click cancels.</p>
+        <h4>Points</h4><p>Every design earns 💡 <b>design points</b> and every part 🔧 <b>quality points</b>. Better people and better tools land more of them. Drag a finished part onto a car to fit it.</p><h4>Controls</h4><p>Drag to move the view · wheel or pinch to zoom · <b>Q/E</b> turn · <b>R</b> rotate an item · <b>Space</b> pause · <b>1 2 3</b> speed · <b>Esc</b> drop the tool · right-click cancels.</p>
         <h4>Overlays</h4><p>The <b>Noise</b> and <b>Dust</b> buttons colour every room from green to red.</p></div></div>
         ${btn('help', 'Got it', 'big')}</div></div>`)
     } else if (s.event) {
