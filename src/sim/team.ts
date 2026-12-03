@@ -1,0 +1,786 @@
+import { AREA, AREAS, FIRST, ITEM, LAST, MATS, RIVALS, ROLE, ROOM, SCENARIO, SIZES, SPONSORS, TECH, TIERS, fmtMoney, type AreaId, type Goal, type MatId, type RoleId, type TierDef } from '../data'
+import { simulateRace } from '../race/race'
+import { TRACKS, trackById } from '../race/tracks'
+import type { Entrant } from '../race/types'
+import { viewpoints } from './env'
+import { applyLayout, refreshRooms } from './plan'
+import { abortJob, arrive, bayOf, endHour, staffed, stationItems, stepsOf, WORK_START } from './sim'
+import { clamp, day, dow, earn, emptyFin, hour, log, pay, pick, ri, rnd, rr, type Act, type Agent, type Alert, type Car, type Project, type SponsorDeal, type State, type WorkItem } from './state'
+
+/* ============================================================
+   The team: cars, upgrades, race weekends, money, sponsors,
+   staff, visitors, goals. Everything that is not "a person
+   walking somewhere" lives here.
+   ============================================================ */
+
+export const tier = (s: State): TierDef => TIERS[s.tier - 1]
+export const scen = (s: State) => SCENARIO[s.scenario]
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+/* --- people ------------------------------------------------------ */
+let tmpId = 1
+export function makeAgent(s: State, role: RoleId, skill: number): Agent {
+  const name = `${pick(s, FIRST)} ${pick(s, LAST)}`
+  const wage = Math.round(ROLE[role].wage * (0.62 + 0.19 * skill) / 5) * 5
+  return {
+    id: s.nextId++, kind: 'staff', role, name, skill, wage, x: s.gateX + 0.5, z: s.d - 0.5, dir: 0, path: [], pi: 0, acts: [], ai: 0,
+    carry: 0, carryKind: '', mats: null, energy: 100, mood: 70, onsite: false, away: false, wait: 0, seed: Math.floor(rnd(s) * 1e6),
+    idleMin: 0, workMin: 0, walkMin: 0, hired: day(s), fail: 0, pv: -1, think: 0, low: 0,
+  }
+}
+function makeDriver(s: State, t: number, q: number): Agent {
+  const a = makeAgent(s, 'driver', 3)
+  const skill = Math.round([0, 60, 150, 260][t] + q * [0, 130, 170, 220][t])
+  a.drv = { skill, quali: Math.round(rr(s, -80, 220)), crash: +(rr(s, 0.04, 0.11)).toFixed(3), fee: Math.round(skill * tier(s).money * 14 / 100) * 100, appeal: ri(s, 1, 5), prep: 0, fitness: ri(s, 30, 60), age: ri(s, 18, 36) }
+  a.skill = clamp(Math.round(1 + q * 4), 1, 5)
+  a.wage = 0
+  return a
+}
+export function refreshApplicants(s: State) {
+  const roles: RoleId[] = ['designer', 'engineer', 'technician', 'machinist', 'mechanic', 'runner', 'cleaner', 'host', 'marketer']
+  s.applicants = s.applicants.filter(() => rnd(s) < 0.5)
+  const top = clamp(scen(s).staffSkill + 1 + (s.fans > 20000 ? 1 : 0), 2, 5)
+  while (s.applicants.length < 9) {
+    const role = s.applicants.length < roles.length ? roles.find(r => !s.applicants.some(a => a.role === r)) ?? pick(s, roles) : pick(s, roles)
+    s.applicants.push(makeAgent(s, role, clamp(ri(s, 1, top), 1, 5)))
+  }
+}
+export function refreshDrivers(s: State) {
+  s.driverMarket = [0, 1, 2].map(() => makeDriver(s, s.tier, rnd(s)))
+}
+export function hire(s: State, id: number): string | null {
+  const i = s.applicants.findIndex(a => a.id === id)
+  if (i < 0) return 'Gone'
+  const a = s.applicants[i]
+  const fee = a.wage * 3
+  if (s.money < fee) return 'Not enough money for the signing fee'
+  pay(s, fee, 'wages')
+  s.applicants.splice(i, 1)
+  a.hired = day(s)
+  s.agents.push(a)
+  const h = hour(s)
+  if (h >= WORK_START && h < endHour(s) - 1) arrive(s, a)
+  return null
+}
+export function fire(s: State, id: number) {
+  const a = s.agents.find(x => x.id === id)
+  if (!a || a.role === 'driver') return
+  abortJob(s, a)
+  pay(s, a.wage * 2, 'wages')
+  s.agents = s.agents.filter(x => x !== a)
+}
+export function hireDriver(s: State, id: number, seat: number): string | null {
+  const d = s.driverMarket.find(a => a.id === id)
+  if (!d) return 'Gone'
+  const fee = d.drv!.fee * 2
+  if (s.money < fee) return 'Not enough money for the signing fee'
+  pay(s, fee, 'race')
+  const old = s.agents.find(a => a.id === s.cars[seat].driver)
+  if (old) { abortJob(s, old); s.agents = s.agents.filter(a => a !== old) }
+  s.driverMarket = s.driverMarket.filter(a => a !== d)
+  s.agents.push(d); s.cars[seat].driver = d.id
+  d.away = s.raceWeekend
+  if (!d.away && hour(s) >= WORK_START && hour(s) < endHour(s) - 1) arrive(s, d)
+  log(s, `${d.name} signs to drive car ${seat + 1}.`, 'good')
+  return null
+}
+export const staffOf = (s: State, role: RoleId) => s.agents.filter(a => a.role === role)
+export const driverOf = (s: State, car: number) => s.agents.find(a => a.id === s.cars[car].driver)
+
+/* --- new game ------------------------------------------------------ */
+function initRivals(s: State, carry: Record<string, number> = {}) {
+  const t = tier(s)
+  s.rivals = RIVALS.map(r => {
+    const k = r.rank / 8
+    const sk = [0, 60, 150, 260][s.tier]
+    return {
+      id: r.id, base: Math.round(lerp(t.field[0], t.field[1], k) + rr(s, -40, 40) + (carry[r.id] ?? 0)), dev: lerp(t.dev[0], t.dev[1], k), gained: 0, points: 0, wins: 0,
+      d1: `${pick(s, FIRST)[0]}. ${pick(s, LAST)}`, d2: `${pick(s, FIRST)[0]}. ${pick(s, LAST)}`,
+      s1: Math.round(sk + (8 - r.rank) * 13 + rr(s, 0, 60)), s2: Math.round(sk + (8 - r.rank) * 9 + rr(s, -20, 40)),
+      rel: 0.945 - r.rank * 0.009, pit: 2.45 + r.rank * 0.13 + (3 - s.tier) * 0.3,
+    }
+  })
+}
+function newCalendar(s: State, rounds: number) {
+  const pool = TRACKS.map(t => t.id)
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd(s) * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]] }
+  s.calendar = pool.slice(0, rounds)
+}
+
+export function newGame(scenarioId: string, seed = 12345, teamName = 'Apex Works', color = '#ff5a36', color2 = '#141a22'): State {
+  const sc = SCENARIO[scenarioId]
+  const n = sc.w * sc.d
+  const s: State = {
+    v: 1, scenario: scenarioId, seed, rng: seed | 0, t: 6 * 60, speed: 1, paused: false,
+    w: sc.w, d: sc.d, gateX: sc.gateX,
+    tile: new Array(n).fill(0), rock: new Array(n).fill(0), block: new Array(n).fill(0), edges: {}, rooms: {}, items: {}, agents: [], wis: {}, projects: [], cars: [],
+    nextId: 1, planV: 1, money: sc.money, debt: sc.debt ?? 0,
+    fin: emptyFin(), finWeek: emptyFin(), finLast: emptyFin(), finSeason: emptyFin(),
+    mats: { carbon: 10, metal: 8, elec: 4 }, matTarget: { carbon: 10, metal: 8, elec: 4 }, matOrder: { carbon: 0, metal: 0, elec: 0 },
+    techs: [...sc.techs], techGoing: null, tier: sc.tier, season: 1, round: 0, calendar: [],
+    points: 0, wins: 0, podiums: 0, winsSeason: 0, rivals: [], engine: sc.engine,
+    teamName, color, color2, fans: sc.fans, trophies: 0, titles: 0,
+    sponsors: [], offers: [], leads: 0, applicants: [], driverMarket: [], seasonStart: 0, boundaryPeak: 0, raceWeekend: false,
+    pitSkill: 20, setup: 0, lastPit: 0, strategy: { stops: [1, 1], push: [false, false] }, crunch: false,
+    tourPrice: 15, toursOpen: true, visitorsToday: 0, visitorsWeek: 0, visitorsBestWeek: 0, tourRating: 0, tourN: 0,
+    noiseBoundary: 40, quietWeeks: 0, finedThisWeek: false, capSpent: 0,
+    bestSeasonPoints: 0, bestPos: 99, lastPos: 0, medals: [], promoted: sc.tier, over: null, brokeDays: 0,
+    pendingRace: null, lastRace: null, event: null, eventCool: 5, eventsSeen: [], alerts: [], log: [], hist: [], designBoost: 0, hints: [],
+  }
+  for (const [x, z, w, d] of sc.rocks ?? []) for (let dz = 0; dz < d; dz++) for (let dx = 0; dx < w; dx++) s.rock[(z + dz) * sc.w + x + dx] = 1
+  for (let c = 0; c < 2; c++) s.cars.push({ base: { ...sc.car }, fits: { aero: [], chassis: [], power: [], systems: [] }, home: true, serviced: true, damage: 0, flaws: 0, driver: 0, lost: [] })
+  if (sc.layout) { const errs = applyLayout(s, sc.layout, 1, 2); if (errs.length) console.warn('layout', errs) }
+  refreshRooms(s)
+  for (const role of Object.keys(sc.staff) as RoleId[]) for (let i = 0; i < sc.staff[role]!; i++) s.agents.push(makeAgent(s, role, clamp(sc.staffSkill + ri(s, -1, 0), 1, 5)))
+  for (let c = 0; c < 2; c++) { const d = makeDriver(s, s.tier, 0.25 + rnd(s) * 0.35); s.agents.push(d); s.cars[c].driver = d.id }
+  initRivals(s)
+  newCalendar(s, sc.rounds)
+  refreshApplicants(s); refreshDrivers(s)
+  s.sponsors.push({ id: s.nextId++, name: 'Local Garage Co.', color: '#8d99a8', sector: 'Motor trade', slot: 'supplier', perRace: Math.round(5000 * tier(s).money), bonus: 0, races: sc.rounds, want: { kind: 'none' }, happy: 70 })
+  for (let i = 0; i < 3; i++) s.offers.push(genOffer(s, 1))
+  log(s, sc.intro, 'info')
+  return s
+}
+
+/* --- the cars ------------------------------------------------------ */
+export function carLevel(s: State, c: number, a: AreaId): number {
+  const car = s.cars[c]
+  let v = car.base[a]
+  for (const f of car.fits[a]) v += f.gain
+  return v
+}
+export const bestLevel = (s: State, a: AreaId) => Math.max(carLevel(s, 0, a), carLevel(s, 1, a))
+export const gainedLevel = (s: State, a: AreaId) => Math.max(...s.cars.map(c => c.fits[a].reduce((t, f) => t + f.gain, 0)))
+export const pitTime = (s: State) => +(4.9 - 2.5 * s.pitSkill / 100 - (stationItems(s, 'pit').length ? 0 : 0) - (Object.values(s.items).some(i => i.def === 'opswall') ? 0.2 : 0)).toFixed(2)
+
+export function carPace(s: State, c: number, w: { aero: number; chassis: number; power: number }): number {
+  const car = s.cars[c], d = driverOf(s, c)?.drv
+  const eng = tier(s).engine[s.engine].level
+  let p = 3 * w.aero * carLevel(s, c, 'aero') + 3 * w.chassis * carLevel(s, c, 'chassis') + 3 * w.power * (carLevel(s, c, 'power') + eng) + 0.5 * carLevel(s, c, 'systems')
+  if (d) p += d.skill + 3 * (s.setup * 0.55 + d.prep * 0.45) + d.fitness * 0.5
+  if (car.damage > 0) p -= 150
+  return p
+}
+export function carReliability(s: State, c: number): number {
+  const car = s.cars[c]
+  return clamp(0.86 + tier(s).engine[s.engine].rel + carLevel(s, c, 'systems') / 5000 + (car.serviced ? 0.045 : -0.07) - car.flaws * 0.09, 0.4, 0.985)
+}
+export function rivalPace(s: State, i: number, kind: string, second: boolean): number {
+  const r = s.rivals[i]
+  return r.base + r.gained + (RIVALS[i].like === kind ? 45 : 0) + (second ? r.s2 : r.s1) + 150
+}
+
+/* --- upgrade projects ---------------------------------------------- */
+export function areaOpen(s: State, a: AreaId) { const t = AREA[a].tech; return !t || s.techs.includes(t) }
+export function projectCost(s: State, size: 'S' | 'M' | 'L') { return Math.round(SIZES.find(z => z.id === size)!.cost * tier(s).money) }
+export function capLeft(s: State): number | null { const c = scen(s).budgetCap; return c ? c - s.capSpent : null }
+function spendDev(s: State, n: number) { pay(s, n, 'dev'); s.capSpent += n }
+
+export function startProject(s: State, area: AreaId, size: 'S' | 'M' | 'L'): string | null {
+  const z = SIZES.find(x => x.id === size)!
+  const cost = projectCost(s, size)
+  if (!areaOpen(s, area)) return 'Not unlocked yet'
+  if (s.projects.filter(p => p.state !== 'done').length >= 6) return 'Six projects at once is the limit'
+  if (s.money < cost) return 'Not enough money'
+  const cap = capLeft(s); if (cap !== null && cap < cost) return 'Over the budget cap'
+  const n = s.projects.filter(p => p.area === area).length
+  const nominal = Math.round(z.gain * Math.pow(0.94, n) * rr(s, 0.92, 1.08))
+  spendDev(s, cost)
+  const count = s.projects.filter(p => p.area === area).length + 1
+  s.projects.push({ id: s.nextId++, area, size, name: `${AREA[area].name} ${z.name.toLowerCase()} #${count}`, state: 'design', pts: 0, need: Math.round(z.pts * Math.pow(1.05, n)), nominal, skipTest: false, testQ: -1, gain: 0, revealed: false, copies: 2, made: 0, fitted: [], spent: cost, day: day(s) })
+  return null
+}
+const lastTest = (a: AreaId) => AREA[a].proto[AREA[a].proto.length - 1].st
+export const canTest = (s: State, a: AreaId) => AREA[a].proto.every(st => stationItems(s, st.st).length > 0)
+
+function newWI(s: State, p: Project, kind: 'proto' | 'part', car: number): WorkItem {
+  const wi: WorkItem = { id: s.nextId++, proj: p.id, kind, area: p.area, step: 0, state: 'queued', at: 0, carrier: 0, claimed: 0, tLeft: 0, qSum: 0, qN: 0, car, checked: false, flaw: false }
+  s.wis[wi.id] = wi
+  return wi
+}
+function toBuild(s: State, p: Project) {
+  p.state = 'build'
+  while (p.made < p.copies) { newWI(s, p, 'part', p.made < 2 ? p.made : -1); p.made++ }
+}
+function untested(s: State, p: Project) {
+  p.testQ = -1
+  p.gain = Math.round(p.nominal * rr(s, 0.1, 1.0))
+  p.revealed = false
+  toBuild(s, p)
+}
+export function addDesign(s: State, pts: number, areaOnly?: AreaId) {
+  const p = s.projects.find(x => x.state === 'design' && (!areaOnly || x.area === areaOnly))
+  if (!p) return
+  p.pts += pts
+  if (p.pts < p.need) return
+  p.pts = p.need
+  if (!p.skipTest && canTest(s, p.area)) { p.state = 'test'; newWI(s, p, 'proto', -1); log(s, `${p.name}: design finished, off to testing.`, 'info') }
+  else { untested(s, p); log(s, `${p.name}: design finished. Untested: its real gain is a guess until it races.`, 'info') }
+}
+export function testDone(s: State, projId: number, q: number) {
+  const p = s.projects.find(x => x.id === projId)
+  if (!p) return
+  const facility = stationItems(s, lastTest(p.area)).reduce((m, i) => Math.max(m, ITEM[i.def].tier ?? 1), 1)
+  p.testQ = clamp(0.2 + q / 140 + (facility - 1) * 0.15, 0.3, 1)
+  p.gain = Math.round(p.nominal * (0.5 + 0.56 * p.testQ) * rr(s, 0.92, 1.08))
+  p.revealed = true
+  toBuild(s, p)
+  log(s, `${p.name} tested: worth ${p.gain} ms a lap. Building ${p.copies} part${p.copies > 1 ? 's' : ''}.`, 'good')
+}
+export function skipTest(s: State, id: number) {
+  const p = s.projects.find(x => x.id === id)
+  if (!p) return
+  if (p.state === 'design') { p.skipTest = !p.skipTest; return }
+  if (p.state !== 'test') return
+  for (const wi of Object.values(s.wis)) if (wi.proj === id && wi.kind === 'proto') removeWI(s, wi)
+  untested(s, p)
+}
+export function removeWI(s: State, wi: WorkItem) {
+  for (const a of s.agents) if (wi.claimed === a.id || wi.carrier === a.id) abortJob(s, a)
+  const it = s.items[wi.at]
+  if (it) it.holder = it.holder.filter(x => x !== wi.id)
+  delete s.wis[wi.id]
+}
+export function setCopies(s: State, id: number, n: number) {
+  const p = s.projects.find(x => x.id === id)
+  if (!p) return
+  n = clamp(n, 1, 4)
+  if (p.state === 'design' || p.state === 'test') { p.copies = n; return }
+  if (n > p.copies) { p.copies = n; if (p.state === 'done') p.state = 'build'; toBuild(s, p) }
+}
+export function cancelProject(s: State, id: number) {
+  const p = s.projects.find(x => x.id === id)
+  if (!p || p.state === 'done') return
+  for (const wi of Object.values(s.wis)) if (wi.proj === id) removeWI(s, wi)
+  if (p.fitted.length) p.state = 'done'
+  else s.projects = s.projects.filter(x => x !== p)
+}
+export function moveProject(s: State, id: number, dir: number) {
+  const i = s.projects.findIndex(x => x.id === id), j = i + dir
+  if (i < 0 || j < 0 || j >= s.projects.length) return
+  ;[s.projects[i], s.projects[j]] = [s.projects[j], s.projects[i]]
+}
+export function fitPart(s: State, wi: WorkItem) {
+  const p = s.projects.find(x => x.id === wi.proj), car = s.cars[wi.car]
+  delete s.wis[wi.id]
+  if (!p || !car) return
+  const q = wi.qN ? wi.qSum / wi.qN : 60
+  car.fits[p.area].push({ proj: p.id, gain: Math.round(p.gain * (0.62 + 0.38 * q / 100)) })
+  if (wi.flaw) car.flaws++
+  car.lost = car.lost.filter(l => l.proj !== p.id)
+  if (!p.fitted.includes(wi.car)) p.fitted.push(wi.car)
+  if (!Object.values(s.wis).some(w => w.proj === p.id && w.car >= 0)) p.state = 'done'
+  log(s, `${p.name} fitted to car ${wi.car + 1}.`, 'good')
+}
+export function partsOf(s: State, id: number) { return Object.values(s.wis).filter(w => w.proj === id) }
+
+/* --- technology, materials, loans ------------------------------------ */
+export function buyTech(s: State, id: string): string | null {
+  const t = TECH[id]
+  if (s.techs.includes(id)) return 'Already owned'
+  if (s.techGoing) return 'One programme at a time'
+  if (t.req?.some(r => !s.techs.includes(r))) return 'Needs: ' + t.req.map(r => TECH[r].name).join(', ')
+  const cost = Math.round(t.cost * Math.sqrt(tier(s).money))
+  if (s.money < cost) return 'Not enough money'
+  pay(s, cost, 'build')
+  s.techGoing = { id, left: t.days }
+  return null
+}
+export const techCost = (s: State, id: string) => Math.round(TECH[id].cost * Math.sqrt(tier(s).money))
+export const matCap = (s: State) => stationItems(s, 'mat').reduce((t, i) => t + (ITEM[i.def].cap ?? 0), 0)
+export function loan(s: State, amount: number) {
+  if (amount > 0) { const max = Math.round(400000 * tier(s).money) + (scen(s).debt ?? 0); if (s.debt + amount > max) return; s.debt += amount; s.money += amount }
+  else { const r = Math.min(-amount, s.debt, Math.max(0, s.money)); s.debt -= r; s.money -= r }
+}
+export function setEngine(s: State, i: number) { if (!s.raceWeekend) s.engine = i }
+
+/* --- sponsors -------------------------------------------------------- */
+const SLOT_MAX = { title: 1, partner: 2, supplier: 2 }
+function genOffer(s: State, boost: number): SponsorDeal {
+  const slot = pick(s, ['title', 'partner', 'partner', 'supplier', 'supplier'] as const)
+  const base = { title: 30000, partner: 12000, supplier: 5000 }[slot]
+  const sp = pick(s, SPONSORS)
+  const perRace = Math.round(base * tier(s).money * (0.55 + Math.sqrt(s.fans) / 70) * boost * rr(s, 0.8, 1.2) / 500) * 500
+  const wants: SponsorDeal['want'][] = [{ kind: 'none' }, { kind: 'points', n: ri(s, 1, 6) }, { kind: 'top', n: ri(s, 3, 8) }, { kind: 'tour', n: ri(s, 2, 4) }]
+  const want = pick(s, wants)
+  const mult = want.kind === 'none' ? 0.8 : want.kind === 'points' ? 1 + want.n * 0.05 : want.kind === 'top' ? 1 + (9 - want.n) * 0.06 : 1.15
+  return { id: s.nextId++, name: sp.name, color: sp.color, sector: sp.sector, slot, perRace: Math.round(perRace * mult / 500) * 500, bonus: Math.round(perRace * 1.5 / 1000) * 1000, races: ri(s, 5, 10), want, happy: 60 }
+}
+export const slotFree = (s: State, slot: SponsorDeal['slot']) => s.sponsors.filter(x => x.slot === slot).length < SLOT_MAX[slot]
+export function signSponsor(s: State, id: number): string | null {
+  const o = s.offers.find(x => x.id === id)
+  if (!o) return 'Gone'
+  if (!slotFree(s, o.slot)) return `No free ${o.slot} slot`
+  if (s.sponsors.some(x => x.name === o.name)) return 'Already a partner'
+  s.offers = s.offers.filter(x => x !== o)
+  s.sponsors.push(o)
+  earn(s, o.bonus, 'sponsor')
+  log(s, `${o.name} signs as ${o.slot} sponsor: ${fmtMoney(o.perRace)} a race.`, 'good')
+  return null
+}
+export function dropSponsor(s: State, id: number) { s.sponsors = s.sponsors.filter(x => x.id !== id) }
+export function wantText(w: SponsorDeal['want']): string {
+  return w.kind === 'none' ? 'No demands' : w.kind === 'points' ? `Wants ${w.n}+ points a race` : w.kind === 'top' ? `Wants a top-${w.n} finish` : `Wants a ${w.n}★ factory tour`
+}
+export function loungeScore(s: State): number {
+  const bars = stationItems(s, 'bar')
+  if (!bars.length) return 0
+  let ap = 0
+  for (const it of Object.values(s.items)) if (it.room && s.rooms[it.room]?.type === 'lounge') ap += ITEM[it.def].appeal ?? 0
+  const r = s.rooms[bars[0].room]
+  return clamp(1 + ap * 0.5 - Math.max(0, (r?.noise ?? 40) - 50) * 0.08, 0, 5)
+}
+
+/* --- race weekend ------------------------------------------------------ */
+export const raceWeek = (s: State) => day(s) - s.seasonStart >= 7 && s.round < s.calendar.length
+export const nextTrack = (s: State) => s.round < s.calendar.length ? trackById(s.calendar[s.round]) : null
+export function daysToRace(s: State): number {
+  if (s.round >= s.calendar.length) return -1
+  const d = day(s) - s.seasonStart
+  return (d < 7 ? 7 - d : 0) + (6 - dow(s))
+}
+
+export function buildEntrants(s: State): Entrant[] {
+  const tr = nextTrack(s)!
+  const paces: { e: Omit<Entrant, 'lapDelta'>; pace: number }[] = []
+  s.rivals.forEach((r, i) => {
+    const R = RIVALS[i]
+    for (let k = 0; k < 2; k++) paces.push({ pace: rivalPace(s, i, tr.kind, k === 1), e: { id: `${r.id}${k}`, teamId: r.id, teamName: R.name, driver: k ? r.d2 : r.d1, color: R.color, isPlayer: false, qualiDelta: rr(s, -0.15, 0.15), reliability: r.rel, crashRisk: 0.05 + R.rank * 0.004, pitTime: r.pit, stops: rnd(s) < 0.6 ? 1 : 2, push: false } })
+  })
+  for (let c = 0; c < 2; c++) {
+    const d = driverOf(s, c)
+    const nm = d ? `${d.name.split(' ')[0][0]}. ${d.name.split(' ').slice(1).join(' ')}` : `Car ${c + 1}`
+    paces.push({ pace: carPace(s, c, tr.weights), e: { id: `player${c}`, teamId: 'player', teamName: s.teamName, driver: nm, color: s.color, isPlayer: true, qualiDelta: -(d?.drv?.quali ?? 0) / 1000, reliability: carReliability(s, c), crashRisk: (d?.drv?.crash ?? 0.08) * (1.25 - (d?.drv?.fitness ?? 50) / 200), pitTime: pitTime(s), stops: s.strategy.stops[c], push: s.strategy.push[c] } })
+  }
+  const mean = paces.reduce((t, p) => t + p.pace, 0) / paces.length
+  return paces.map(p => ({ ...p.e, lapDelta: -(p.pace - mean) / 1000 }))
+}
+
+export function prepareRace(s: State) {
+  const tr = nextTrack(s)
+  if (!tr) return
+  const entrants = buildEntrants(s)
+  const result = simulateRace(tr, entrants, (s.seed + s.season * 1000 + s.round * 77) | 0)
+  s.pendingRace = { round: s.round + 1, trackId: tr.id, entrants, result, quali: false }
+}
+
+export interface Standing { id: string; name: string; color: string; points: number; player: boolean }
+export function standings(s: State): Standing[] {
+  const out: Standing[] = s.rivals.map((r, i) => ({ id: r.id, name: RIVALS[i].name, color: RIVALS[i].color, points: r.points, player: false }))
+  out.push({ id: 'player', name: s.teamName, color: s.color, points: s.points, player: true })
+  return out.sort((a, b) => b.points - a.points || (a.player ? 1 : -1))
+}
+export const position = (s: State) => standings(s).findIndex(x => x.player) + 1
+
+/** apply the race the player has just watched */
+export function finishRace(s: State) {
+  const pr = s.pendingRace
+  if (!pr) return
+  s.pendingRace = null
+  const t = tier(s), tr = trackById(pr.trackId)
+  let pts = 0
+  const pos: number[] = []
+  for (const r of pr.result.results) {
+    const e = pr.entrants.find(x => x.id === r.id)!
+    if (!e.isPlayer) { const rv = s.rivals.find(x => x.id === e.teamId)!; rv.points += r.points; if (r.pos === 1) rv.wins++; continue }
+    const c = +r.id.slice(-1), car = s.cars[c]
+    pts += r.points; pos[c] = r.status === 'finished' ? r.pos : 0
+    if (r.status === 'finished') {
+      if (r.pos === 1) { s.wins++; s.winsSeason++ }
+      if (r.pos <= 3) { s.podiums++; s.trophies++ }
+    }
+    if (r.damaged) car.damage += Math.round(rr(s, 2, 6))
+    if (r.status === 'crash') {
+      const areas = AREAS.filter(a => car.fits[a.id].length)
+      if (areas.length) { const a = pick(s, areas); const f = car.fits[a.id].pop()!; car.lost.push({ area: a.id, proj: f.proj }); log(s, `Car ${c + 1} crashed and wrecked its newest ${a.name.toLowerCase()} part.`, 'bad') }
+    }
+    if (r.status === 'mechanical' && car.flaws > 0) { car.flaws--; log(s, `Car ${c + 1} retired: a faulty part that was never inspected gave way.`, 'bad') }
+    car.serviced = false
+    const d = driverOf(s, c)?.drv
+    if (d) { d.prep = 0; d.fitness = clamp(d.fitness - 12, 0, 100); pay(s, d.fee, 'race') }
+  }
+  s.points += pts
+  earn(s, t.appearance + pts * t.prizePerPoint, 'prize')
+  pay(s, t.travel + t.engine[s.engine].fee, 'race')
+  const best = Math.min(...pos.filter(p => p > 0), 99)
+  const lounge = loungeScore(s)
+  for (const sp of [...s.sponsors]) {
+    earn(s, sp.perRace, 'sponsor')
+    const w = sp.want
+    let d = w.kind === 'points' ? (pts >= w.n ? 8 : -8) : w.kind === 'top' ? (best <= w.n ? 10 : -6) : w.kind === 'tour' ? (s.tourRating >= w.n ? 6 : -7) : 1
+    d += lounge >= 3 ? 4 : lounge > 0 ? 2 : 0
+    sp.happy = clamp(sp.happy + d, 0, 100)
+    sp.races--
+    if (sp.happy < 15) { log(s, `${sp.name} has had enough and walks away.`, 'bad'); dropSponsor(s, sp.id) }
+    else if (sp.races <= 0) {
+      dropSponsor(s, sp.id)
+      if (sp.happy >= 55) { s.offers.unshift({ ...sp, id: s.nextId++, perRace: Math.round(sp.perRace * 1.15 / 500) * 500, races: 8, bonus: sp.perRace, happy: 65 }); log(s, `${sp.name}'s deal has ended. They want to renew on better terms.`, 'good') }
+      else log(s, `${sp.name}'s deal has ended and they are not renewing.`, 'info')
+    }
+  }
+  s.fans = Math.round(s.fans * (1 + pts * 0.004) + pts * 12 * s.tier + (best === 1 ? 400 * s.tier : 0) + 20)
+  for (const r of s.rivals) r.gained += r.dev * rr(s, 0.5, 1.5)
+  s.lastPit = pitTime(s)
+  s.setup = 0
+  s.round++
+  const text = best === 1 ? 'Victory!' : best <= 3 ? `Podium: P${best}` : pts > 0 ? `${pts} points` : 'No points'
+  s.lastRace = { round: pr.round, trackId: pr.trackId, pos, pts, text }
+  log(s, `${tr.name}: ${text}${pos.some(p => !p) ? ' (a car retired)' : ''}. Prize ${fmtMoney(t.appearance + pts * t.prizePerPoint)}.`, pts > 0 ? 'good' : 'info')
+  for (const a of s.agents) if (a.kind === 'staff') a.mood = clamp(a.mood + (best === 1 ? 12 : best <= 3 ? 7 : pts > 0 ? 2 : -3), 0, 100)
+  checkGoals(s)
+}
+
+function endSeason(s: State) {
+  const pos = position(s), t = tier(s), sc = scen(s)
+  const share = [1, 0.62, 0.42, 0.3, 0.22, 0.16, 0.12, 0.09, 0.06, 0.04][pos - 1] ?? 0.04
+  earn(s, Math.round(t.titlePrize * share), 'prize')
+  s.lastPos = pos; s.bestPos = Math.min(s.bestPos, pos); s.bestSeasonPoints = Math.max(s.bestSeasonPoints, s.points)
+  if (pos === 1) { s.titles++; s.trophies += 3 }
+  log(s, `Season ${s.season} over: P${pos} in ${t.name} with ${s.points} points. Prize fund ${fmtMoney(t.titlePrize * share)}.`, pos <= 3 ? 'good' : 'info')
+  checkGoals(s)
+  let promoted = false
+  if (sc.promotion && pos <= 2 && s.tier < 3) { s.tier++; s.promoted = s.tier; promoted = true; s.engine = 0; log(s, `Promoted to ${tier(s).name}!`, 'good') }
+  const carry: Record<string, number> = {}
+  if (!promoted) for (const r of s.rivals) carry[r.id] = Math.round(r.gained * 0.3)
+  const nt = tier(s)
+  for (const car of s.cars) {
+    for (const a of AREAS) {
+      let v = Math.round((car.base[a.id] + car.fits[a.id].reduce((x, f) => x + f.gain, 0)) * 0.62)
+      if (promoted && (a.id === 'aero' || a.id === 'chassis')) v = Math.max(v, Math.round(nt.field[1] * 0.5))
+      car.base[a.id] = v; car.fits[a.id] = []
+    }
+    car.lost = []; car.flaws = 0
+  }
+  for (const wi of Object.values(s.wis)) if (wi.kind === 'part') removeWI(s, wi)
+  s.projects = s.projects.filter(p => p.state === 'design' || p.state === 'test')
+  s.season++; s.round = 0; s.points = 0; s.winsSeason = 0; s.capSpent = 0; s.finSeason = emptyFin()
+  s.seasonStart = day(s)
+  initRivals(s, carry); newCalendar(s, sc.rounds); refreshDrivers(s)
+  if (s.season > sc.seasons && !s.over) { s.over = 'done'; log(s, 'The scenario has run its course. You can keep playing.', 'info') }
+  s.event = { id: 'season', title: `Season ${s.season - 1} complete`, text: `You finished P${pos}. New rules arrive over the winter: every team keeps only part of what it learned, yours included. The first race of season ${s.season} is a week on Sunday.`, options: [{ label: 'On we go', note: '', act: 'none' }] }
+}
+
+/* --- visitors ------------------------------------------------------------ */
+export function toursPossible(s: State) { return s.techs.includes('tours') && stationItems(s, 'recdesk').length > 0 }
+export function visitorsPerDay(s: State): number {
+  let sign = 1
+  for (const it of Object.values(s.items)) if (!it.room) sign += (ITEM[it.def].appeal ?? 0) * 0.03
+  const price = clamp(1.7 - s.tourPrice / 28, 0.15, 1.4)
+  const word = 0.6 + s.tourRating * 0.2
+  return clamp((5 + Math.sqrt(s.fans) * 0.85) * Math.min(1.6, sign) * price * word, 0, 170)
+}
+export function spawnVisitors(s: State) {
+  const h = hour(s), dw = dow(s)
+  if (!s.toursOpen || !toursPossible(s) || h < 10 || h >= 15.5 || dw === 0 || dw === 6) return
+  const desk = stationItems(s, 'recdesk').find(d => staffed(s, d))
+  if (!desk) return
+  if (s.agents.filter(a => a.kind === 'visitor').length >= 45) return
+  let rate = visitorsPerDay(s) / 33
+  while (rate > 0) {
+    if (rnd(s) < rate) spawnVisitor(s, desk.id)
+    rate -= 1
+  }
+}
+function spawnVisitor(s: State, desk: number) {
+  const a = makeAgent(s, 'runner', 1)
+  a.kind = 'visitor'; a.role = 'fan'; a.onsite = true; a.sat = 30; a.spent = 0; a.seen = 0
+  a.x = s.gateX + 0.5 + (rnd(s) - 0.5) * 0.6; a.z = s.d - 0.5
+  const acts: Act[] = [{ t: 'go', item: desk }, { t: 'work', item: desk, mins: 3, what: 'buy' }]
+  // the best window onto each interesting room
+  const best = new Map<number, { tile: number; value: number }>()
+  for (const v of viewpoints(s)) { const b = best.get(v.target); if (!b || rnd(s) < 0.4) best.set(v.target, v) }
+  const sights = [...best.entries()].sort((x, y) => y[1].value - x[1].value).slice(0, 6)
+  for (const [target, v] of sights) acts.push({ t: 'tile', idx: v.tile }, { t: 'work', item: -target, mins: 5, what: 'look', wi: Math.round(v.value * 10) })
+  const shows = Object.values(s.items).filter(i => (ITEM[i.def].appeal ?? 0) >= 1 && !ITEM[i.def].station && i.room && ROOM[s.rooms[i.room].type].pub)
+  for (const it of shows.sort(() => rnd(s) - 0.5).slice(0, 4)) acts.push({ t: 'go', item: it.id }, { t: 'work', item: it.id, mins: 4, what: 'look' })
+  const till = stationItems(s, 'till')[0]; if (till) acts.push({ t: 'go', item: till.id }, { t: 'work', item: till.id, mins: 3, what: 'buy' })
+  const bar = stationItems(s, 'bar')[0]; if (bar && rnd(s) < 0.6) acts.push({ t: 'go', item: bar.id }, { t: 'work', item: bar.id, mins: 10, what: 'buy' })
+  acts.push({ t: 'leave' })
+  a.acts = acts
+  s.agents.push(a)
+}
+export function visitorDid(s: State, a: Agent, c: Extract<Act, { t: 'work' }>) {
+  if (c.what === 'look') {
+    if (c.item < 0) {
+      const r = s.rooms[-c.item]
+      let v = (c.wi ?? 10) / 10
+      if (r) { if (Object.values(s.items).some(i => i.room === r.id && i.run > 0)) v *= 1.4; if (r.type === 'bay' && s.cars.some(x => x.home)) v *= 1.3 }
+      a.sat! += v * 5.5 * Math.pow(0.9, a.seen!); a.seen!++
+    } else {
+      const it = s.items[c.item]; if (!it) return
+      let v = ITEM[it.def].appeal ?? 0
+      if (it.def === 'trophycab') v += Math.min(10, s.trophies) * 0.6
+      if (it.def === 'fame') v += Math.min(6, s.titles * 2 + s.wins * 0.5)
+      a.sat! += v * 2.6
+    }
+    return
+  }
+  const it = s.items[c.item]; if (!it) return
+  const st = ITEM[it.def].station
+  if (st === 'recdesk') {
+    if (staffed(s, it)) { earn(s, s.tourPrice, 'tours'); a.sat! += 5 - s.tourPrice * 0.25 }
+    else { a.sat = 5; a.acts = [{ t: 'leave' }]; a.ai = -1 }
+  } else if (st === 'till') {
+    if (!staffed(s, it)) { a.sat! -= 4; return }
+    let ap = 0
+    for (const o of Object.values(s.items)) if (o.room === it.room) ap += ITEM[o.def].appeal ?? 0
+    const spend = Math.round((6 + Math.min(8, ap) * 4) * rr(s, 0.3, 1.7) * (0.7 + a.sat! / 120))
+    earn(s, spend, 'merch'); a.sat! += 5
+  } else if (st === 'bar') {
+    if (!staffed(s, it)) return
+    earn(s, ri(s, 6, 14), 'merch'); a.sat! += 4 + loungeScore(s) * 1.5
+  }
+}
+export function visitorLeft(s: State, a: Agent) {
+  let dirt = 0, n = 0
+  for (const r of Object.values(s.rooms)) if (ROOM[r.type].pub) { dirt += r.dirt; n++ }
+  const stars = clamp((a.sat! - (n ? dirt / n : 0) * 0.3) / 18, 0, 5)
+  s.tourN++
+  s.tourRating = s.tourN < 8 ? (s.tourRating * (s.tourN - 1) + stars) / s.tourN : s.tourRating * 0.94 + stars * 0.06
+  s.fans += Math.round(Math.max(0, stars - 1.5) * 4)
+  s.visitorsToday++; s.visitorsWeek++
+  s.visitorsBestWeek = Math.max(s.visitorsBestWeek, s.visitorsWeek)
+}
+
+/* --- the calendar ---------------------------------------------------------- */
+export function hourly(s: State, h: number) {
+  const dw = dow(s)
+  if (h === WORK_START && dw === 0 && s.raceWeekend) {
+    s.raceWeekend = false
+    for (const c of s.cars) c.home = true
+    for (const a of s.agents) if (a.away) { a.away = false; arrive(s, a) }
+  }
+  if (h === 18 && dw === 4 && raceWeek(s)) {
+    s.raceWeekend = true
+    for (const it of stationItems(s, 'bay').concat(stationItems(s, 'pit'))) { const a = s.agents.find(x => x.id === it.user); if (a) abortJob(s, a) }
+    const un = s.cars.filter(c => !c.serviced || c.damage > 0).length
+    for (const c of s.cars) c.home = false
+    for (const a of s.agents) if (a.role === 'mechanic' || a.role === 'driver') a.away = true
+    log(s, un ? `The transporter has left. ${un} car${un > 1 ? 's were' : ' was'} not fully serviced: expect trouble.` : 'The transporter has left with both cars ready.', un ? 'bad' : 'info')
+  }
+  if (h === 14 && dw === 6 && raceWeek(s) && s.raceWeekend) prepareRace(s)
+  if (h === 6) {
+    const cap = matCap(s)
+    for (const m of MATS) {
+      const total = s.mats.carbon + s.mats.metal + s.mats.elec
+      const n = Math.min(s.matOrder[m.id], Math.max(0, cap - total))
+      s.mats[m.id] += n; s.matOrder[m.id] = 0
+    }
+  }
+  if (h === 18) for (const m of MATS) {
+    const n = Math.max(0, s.matTarget[m.id] - s.mats[m.id] - s.matOrder[m.id])
+    if (n > 0 && s.money > 0) { s.matOrder[m.id] += n; pay(s, n * m.price, 'materials') }
+  }
+  // CFD racks never sleep, but they do overheat
+  const racks = Object.values(s.items).filter(i => i.def === 'cfd')
+  if (racks.length) {
+    const byRoom: Record<number, number> = {}
+    for (const it of Object.values(s.items)) if (ITEM[it.def].cool) byRoom[it.room] = (byRoom[it.room] ?? 0) + ITEM[it.def].cool!
+    let pts = 0
+    const used: Record<number, number> = {}
+    for (const r of racks) { used[r.room] = (used[r.room] ?? 0) + 1; pts += used[r.room] <= (byRoom[r.room] ?? 0) ? 1.5 : 0.35 }
+    addDesign(s, pts, 'aero')
+  }
+  if (s.leads >= 100) { s.leads -= 100; s.offers.unshift(genOffer(s, 1.3)); if (s.offers.length > 5) s.offers.length = 5; log(s, 'Your commercial team has landed a new sponsor offer.', 'good') }
+  s.alerts = computeAlerts(s)
+  checkGoals(s)
+}
+
+export function newDay(s: State) {
+  const t = tier(s), sc = scen(s)
+  let wages = 0
+  for (const a of s.agents) if (a.kind === 'staff') wages += a.wage * (s.crunch ? 1.35 : 1)
+  pay(s, Math.round(wages), 'wages')
+  let up = 0
+  for (const it of Object.values(s.items)) up += ITEM[it.def].upkeep ?? 0
+  pay(s, up, 'upkeep')
+  if (sc.noiseLimit && s.boundaryPeak > sc.noiseLimit + 0.5) {
+    const fine = Math.round(1500 + (s.boundaryPeak - sc.noiseLimit) * 400)
+    pay(s, fine, 'fines'); s.finedThisWeek = true
+    log(s, `Noise complaint: ${Math.round(s.boundaryPeak)} dB at the fence (limit ${sc.noiseLimit}). Fined ${fmtMoney(fine)}.`, 'bad')
+  }
+  s.boundaryPeak = 0
+  for (const r of Object.values(s.rooms)) r.peak = 0
+  if (s.techGoing && --s.techGoing.left <= 0) { s.techs.push(s.techGoing.id); log(s, `${TECH[s.techGoing.id].name} is ready.`, 'good'); s.techGoing = null }
+  // mood
+  const hasCanteen = stationItems(s, 'rest').length > 0, hasWc = stationItems(s, 'wc').length > 0
+  for (const a of [...s.agents]) {
+    if (a.kind !== 'staff') continue
+    let d = 0
+    d += hasCanteen ? 1 : -4
+    d += hasWc ? 0.5 : -3
+    if (s.crunch) d -= 5
+    if (a.walkMin > a.workMin * 0.6 && a.workMin > 60) d -= 2
+    if (a.idleMin > 400 && !a.away) d -= 1
+    d += (60 - a.mood) * 0.04
+    a.mood = clamp(a.mood + d, 0, 100)
+    a.idleMin = 0; a.workMin = 0; a.walkMin = 0
+    a.energy = Math.max(a.energy, 85)
+    a.low = a.mood < 22 ? a.low + 1 : 0
+    if (a.low >= 4 && a.role !== 'driver') { log(s, `${a.name} (${ROLE[a.role as RoleId].name}) has quit: too unhappy for too long.`, 'bad'); abortJob(s, a); s.agents = s.agents.filter(x => x !== a) }
+  }
+  s.pitSkill = Math.max(0, s.pitSkill - 1.1)
+  for (const a of s.agents) if (a.drv) a.drv.fitness = Math.max(0, a.drv.fitness - 1.5)
+  refreshApplicants(s)
+  s.visitorsToday = 0
+  s.hist.push({ day: day(s), money: Math.round(s.money - s.debt) }); if (s.hist.length > 120) s.hist.shift()
+  s.fin = emptyFin()
+  // weekly
+  if (dow(s) === 0) {
+    if (s.debt > 0) pay(s, Math.round(s.debt * 0.004), 'other')
+    s.finLast = s.finWeek; s.finWeek = emptyFin()
+    s.visitorsWeek = 0
+    const loud = Object.values(s.items).some(i => i.def === 'dyno' || i.def.startsWith('tunnel'))
+    s.quietWeeks = s.finedThisWeek || !loud ? 0 : s.quietWeeks + 1
+    s.finedThisWeek = false
+    while (s.offers.length < 3) s.offers.push(genOffer(s, 1))
+    if (rnd(s) < 0.5) { s.offers.pop(); s.offers.unshift(genOffer(s, 1)) }
+    if (s.round >= s.calendar.length && day(s) - s.seasonStart >= 7) endSeason(s)
+  }
+  const floor = -150000 * t.money
+  s.brokeDays = s.money < floor ? s.brokeDays + 1 : 0
+  if (s.brokeDays >= 10) { s.over = 'bankrupt'; log(s, 'The bank has called in the receivers.', 'bad') }
+  if (!s.event && --s.eventCool <= 0) { rollEvent(s); s.eventCool = ri(s, 5, 9) }
+  if (s.crunch && dow(s) === 5) s.crunch = false
+}
+
+/* --- decisions ------------------------------------------------------------ */
+function rollEvent(s: State) {
+  const m = tier(s).money
+  const cards: (() => State['event'])[] = [
+    () => ({ id: 'press', title: 'A magazine wants a feature', text: 'A motorsport magazine offers a six-page feature on the factory. They would like a contribution to "production costs".', options: [
+      { label: `Pay ${fmtMoney(6000 * m)}`, note: 'Fans up sharply', act: 'press' }, { label: 'Decline politely', note: 'Nothing changes', act: 'none' }] }),
+    () => { const d = staffOf(s, 'designer').sort((a, b) => b.skill - a.skill)[0]; return d ? ({ id: 'poach', title: 'A rival is circling', text: `${d.name}, your best designer, has an offer from a rival team at a much better salary.`, options: [
+      { label: 'Match it', note: `Wage up 40% to ${fmtMoney(d.wage * 1.4)} a day`, act: 'poach:' + d.id }, { label: 'Let them go', note: 'You lose the designer', act: 'leave:' + d.id }] }) : null },
+    () => ({ id: 'carbon', title: 'Carbon is about to get dearer', text: 'Your supplier warns of a shortage. They can sell you ten units of carbon now at a third off, if your stores have the room.', options: [
+      { label: `Buy ten for ${fmtMoney(4700)}`, note: 'Delivered at once', act: 'carbon' }, { label: 'No thanks', note: '', act: 'none' }] }),
+    () => ({ id: 'openday', title: 'Community open day', text: 'The town council asks whether you would open the gates to local families for an afternoon.', options: [
+      { label: `Host it (${fmtMoney(3000 * m)})`, note: 'Fans up, staff happier', act: 'openday' }, { label: 'Too busy', note: '', act: 'none' }] }),
+    () => ({ id: 'apprentice', title: 'An apprentice at the gate', text: 'A college leaver with a toolbox and a lot of nerve asks for a chance. They will work for a runner\'s wage.', options: [
+      { label: 'Take them on', note: 'A new low-skill runner joins', act: 'apprentice' }, { label: 'Not now', note: '', act: 'none' }] }),
+    () => ({ id: 'design', title: 'An old design finds a buyer', text: 'A team from a lower series would like to buy the drawings for one of last year\'s parts.', options: [
+      { label: `Sell for ${fmtMoney(9000 * m)}`, note: 'Easy money', act: 'sell' }, { label: 'Keep our secrets', note: 'Staff approve', act: 'proud' }] }),
+    () => { const sp = s.sponsors[0]; return sp ? ({ id: 'guests', title: `${sp.name} is sending guests`, text: `${sp.name} wants to bring clients to the factory this week.${loungeScore(s) > 0 ? ' Your lounge can host them.' : ' You have no lounge to receive them.'}`, options: loungeScore(s) > 0
+      ? [{ label: 'Welcome them', note: 'Sponsor much happier', act: 'guests:' + sp.id }]
+      : [{ label: `Hire a hotel suite (${fmtMoney(4000 * m)})`, note: 'Sponsor a little happier', act: 'hotel:' + sp.id }, { label: 'Make excuses', note: 'Sponsor less happy', act: 'snub:' + sp.id }] }) : null },
+    () => ({ id: 'power', title: 'Power cut on the estate', text: 'The whole estate has lost power. A generator would keep you working; otherwise the autoclaves lose their cycle.', options: [
+      { label: `Hire a generator (${fmtMoney(2500 * m)})`, note: 'Nothing lost', act: 'generator' }, { label: 'Wait it out', note: 'Anything curing starts again', act: 'blackout' }] }),
+  ]
+  for (let k = 0; k < 6; k++) {
+    const ev = pick(s, cards)()
+    if (ev && s.eventsSeen[s.eventsSeen.length - 1] !== ev.id) { s.event = ev; s.eventsSeen.push(ev.id); return }
+  }
+}
+export function resolveEvent(s: State, i: number) {
+  const ev = s.event
+  if (!ev) return
+  s.event = null
+  const [act, arg] = ev.options[i].act.split(':')
+  const m = tier(s).money
+  const sp = s.sponsors.find(x => x.id === +arg)
+  switch (act) {
+    case 'press': pay(s, 6000 * m, 'other'); s.fans = Math.round(s.fans * 1.12 + 300); break
+    case 'poach': { const a = s.agents.find(x => x.id === +arg); if (a) { a.wage = Math.round(a.wage * 1.4); a.mood = clamp(a.mood + 20, 0, 100) } break }
+    case 'leave': { const a = s.agents.find(x => x.id === +arg); if (a) { abortJob(s, a); s.agents = s.agents.filter(x => x !== a) } break }
+    case 'carbon': pay(s, 4700, 'materials'); s.mats.carbon += 10; break
+    case 'openday': pay(s, 3000 * m, 'other'); s.fans = Math.round(s.fans * 1.06 + 200); for (const a of s.agents) a.mood = clamp(a.mood + 5, 0, 100); break
+    case 'apprentice': { const a = makeAgent(s, 'runner', 1); s.agents.push(a); if (hour(s) >= WORK_START && hour(s) < endHour(s) - 1) arrive(s, a); break }
+    case 'sell': earn(s, 9000 * m, 'other'); break
+    case 'proud': for (const a of s.agents) a.mood = clamp(a.mood + 4, 0, 100); break
+    case 'guests': if (sp) sp.happy = clamp(sp.happy + 15, 0, 100); break
+    case 'hotel': pay(s, 4000 * m, 'other'); if (sp) sp.happy = clamp(sp.happy + 6, 0, 100); break
+    case 'snub': if (sp) sp.happy = clamp(sp.happy - 12, 0, 100); break
+    case 'generator': pay(s, 2500 * m, 'other'); break
+    case 'blackout': for (const wi of Object.values(s.wis)) if (wi.state === 'auto') wi.tLeft = stepsOf(wi)[wi.step].hrs * 60; break
+  }
+}
+
+/* --- goals ------------------------------------------------------------------ */
+export function goalProgress(s: State, g: Goal): { cur: number; target: number; done: boolean; label: string } {
+  const o = g.obj
+  let cur = 0, target = 1, lower = false
+  switch (o.kind) {
+    case 'points': cur = Math.max(s.points, s.bestSeasonPoints); target = o.n; break
+    case 'champPos': cur = s.bestPos === 99 ? 0 : s.bestPos; target = o.n; lower = true; break
+    case 'wins': cur = s.wins; target = o.n; break
+    case 'podiums': cur = s.podiums; target = o.n; break
+    case 'money': cur = s.money; target = o.n; break
+    case 'fans': cur = s.fans; target = o.n; break
+    case 'visitors': cur = s.visitorsBestWeek; target = o.n; break
+    case 'tourRating': cur = s.sponsors.length >= 3 ? +s.tourRating.toFixed(1) : Math.min(+s.tourRating.toFixed(1), o.n - 0.1); target = o.n; break
+    case 'sponsors': cur = s.sponsors.length; target = o.n; break
+    case 'level': cur = Math.round(gainedLevel(s, o.area)); target = o.n; break
+    case 'pit': cur = s.lastPit || 9; target = o.n; lower = true; break
+    case 'quietWeeks': cur = s.quietWeeks; target = o.n; break
+    case 'debtFree': cur = s.debt <= 0 ? 1 : 0; target = 1; break
+    case 'promoted': cur = s.promoted; target = o.tier; break
+  }
+  const done = lower ? cur > 0 && cur <= target : cur >= target
+  const label = o.kind === 'champPos' ? (cur ? `Best: P${cur}` : 'No season finished yet') : o.kind === 'pit' ? (s.lastPit ? `${s.lastPit.toFixed(2)} s` : 'No race yet') : o.kind === 'debtFree' ? (done ? 'Cleared' : `${fmtMoney(s.debt)} owed`) : o.kind === 'promoted' ? tier(s).name : `${Math.round(cur * 10) / 10} / ${target}`
+  return { cur, target, done, label }
+}
+export function checkGoals(s: State) {
+  for (const g of scen(s).goals) {
+    const key = g.medal
+    if (s.medals.includes(key)) continue
+    if (goalProgress(s, g).done) { s.medals.push(key); log(s, `${g.medal.toUpperCase()} medal: ${g.title}!`, 'good') }
+  }
+}
+
+/* --- things the player should know about ------------------------------------- */
+function computeAlerts(s: State): Alert[] {
+  const out: Alert[] = []
+  const add = (id: string, text: string, sev: 0 | 1 | 2 = 1) => { if (!out.some(a => a.id === id)) out.push({ id, text, sev }) }
+  const bays = stationItems(s, 'bay')
+  if (bays.length < 2) add('bay', `You need two car bays (you have ${bays.length}). A car without a bay cannot be worked on.`, 2)
+  const roles = new Set(s.agents.filter(a => a.kind === 'staff').map(a => a.role))
+  for (const wi of Object.values(s.wis)) {
+    if (wi.claimed || wi.carrier || wi.state === 'working' || wi.state === 'auto') continue
+    const p = s.projects.find(x => x.id === wi.proj)
+    if (wi.state === 'done') {
+      if (wi.car >= 0 && !bayOf(s, wi.car)) add('nobay', `A finished part is waiting: car ${wi.car + 1} has no bay.`, 2)
+      else if (wi.car >= 0 && !roles.has('mechanic')) add('nomech', 'Finished parts are waiting: hire a mechanic to fit them.', 2)
+      continue
+    }
+    const def = stepsOf(wi)[wi.step]
+    if (!def) continue
+    const sts = stationItems(s, def.st)
+    const nm = p?.name ?? 'A part'
+    if (!sts.length) add('st' + def.st, `${nm} is stuck at "${def.label}": you have no ${stationName(def.st)}.`, 2)
+    else if (def.role && !roles.has(def.role)) add('role' + def.role, `${nm} is waiting at "${def.label}": hire a ${ROLE[def.role].name.toLowerCase()}.`, 2)
+    else if (def.mat && (Object.keys(def.mat) as MatId[]).some(k => s.mats[k] < def.mat![k]!)) add('mat', stationItems(s, 'mat').length ? `Out of materials for "${def.label}". Raise the stock level in Stores.` : 'No materials rack: build one in a Stores room.', 2)
+  }
+  if (s.projects.some(p => p.state === 'design') && !roles.has('designer') && !Object.values(s.items).some(i => i.def === 'cfd')) add('nodes', 'A design is waiting and you have no designer.', 2)
+  if (roles.has('designer') && !s.projects.some(p => p.state === 'design')) add('idle', 'Your designers have nothing to design. Start an upgrade.', 1)
+  if (!stationItems(s, 'rest').length && s.agents.length > 3) add('canteen', 'No canteen: staff cannot rest and will grow unhappy.', 1)
+  if (!stationItems(s, 'wc').length && s.agents.length > 3) add('wc', 'No restroom on site.', 1)
+  const sc = scen(s)
+  if (sc.noiseLimit && s.boundaryPeak > sc.noiseLimit) add('noise', `Too loud at the fence: ${Math.round(s.boundaryPeak)} dB (limit ${sc.noiseLimit}).`, 2)
+  if (raceWeek(s) && dow(s) >= 3 && dow(s) <= 4 && !s.raceWeekend && s.cars.some(c => c.home && (!c.serviced || c.damage > 0))) add('service', 'A car is still not serviced and the transporter leaves Friday 18:00.', 2)
+  for (const r of Object.values(s.rooms)) {
+    const lim = ROOM[r.type].clean
+    if (lim !== undefined && r.dust > lim + 1 && Object.values(s.items).some(i => i.room === r.id && ITEM[i.def].station)) add('dust' + r.id, `${ROOM[r.type].name} is too dusty (${Math.round(r.dust)}, limit ${lim}): parts made there will be poor.`, 1)
+    if (ROOM[r.type].quiet && r.noise > 62 && Object.values(s.items).some(i => i.room === r.id && ITEM[i.def].station)) add('loud' + r.id, `${ROOM[r.type].name} is noisy (${Math.round(r.noise)} dB): people there work slowly.`, 1)
+  }
+  if (toursPossible(s) && !roles.has('host')) add('host', 'Reception has no host: no tours can run.', 1)
+  if (s.cars.some(c => c.lost.length)) add('lost', 'A crashed car is missing a part. Build a replacement in Upgrades.', 1)
+  if (s.money < 0) add('money', 'You are overdrawn.', 2)
+  return out.sort((a, b) => b.sev - a.sev).slice(0, 8)
+}
+export function stationName(k: string): string {
+  const it = Object.values(ITEM).find(i => i.station === k)
+  return it ? it.name.toLowerCase() : k
+}
+/** rebuild a part lost in a crash */
+export function rebuildLost(s: State, car: number, i: number): string | null {
+  const l = s.cars[car].lost[i]
+  const p = s.projects.find(x => x.id === l?.proj)
+  if (!l || !p) return 'That design is gone'
+  if (Object.values(s.wis).some(w => w.proj === p.id && w.car === car)) return 'Already being built'
+  const spare = Object.values(s.wis).find(w => w.proj === p.id && w.car < 0 && w.kind === 'part')
+  if (spare) { spare.car = car; return null }
+  newWI(s, p, 'part', car); p.made++; p.copies++
+  if (p.state === 'done') p.state = 'build'
+  return null
+}
+export { tmpId }
