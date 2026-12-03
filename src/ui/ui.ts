@@ -64,7 +64,7 @@ export function nextHint(s: State, g: Game): string | null {
   const has = (st: string) => Object.values(s.items).some(i => ITEM[i.def].station === st)
   const role = (r: RoleId) => s.agents.some(a => a.role === r)
   const room = (t: RoomTypeId) => Object.values(s.rooms).some(r => r.type === t)
-  if (!Object.keys(s.rooms).length) return 'Empty plot. Pick <b>Rooms</b> on the left and drag out a Race Bay first.'
+  if (!Object.keys(s.rooms).length) return 'Empty plot. Open <b>Build</b> on the left, pick Rooms and drag out a Race Bay first.'
   if (Object.values(s.items).filter(i => i.def === 'carbay').length < s.cars.length && !team.tier(s).kart) return 'Each car needs a <b>Car Bay</b>: build a Race Bay and place one per car.'
   const kart = !!team.tier(s).kart, nl = team.nextLand(s)
   if (s.projects.some(p => p.launch && p.state === 'design') && !role('designer')) return 'The new car needs drawing: hire a <b>design engineer</b> in Talent.'
@@ -216,10 +216,11 @@ export class UI {
   private renderDock() {
     const g = this.g, t = g.tool.kind
     const b = (a: string, ic: string, label: string, on: boolean) => `<button class="dbtn ${on ? 'on' : ''}" data-a="${a}"><span>${ic}</span>${label}</button>`
-    this.set('dock', `<h5>Build</h5>
-      ${b('tool:room', '🧱', 'Rooms', t === 'room')}${b('tool:item', '🪑', 'Equip', t === 'item' || t === 'move')}${b('tool:door', '🚪', 'Door', t === 'door')}${b('tool:window', '🪟', 'Window', t === 'window')}${b('tool:erase', '🧨', 'Remove', t === 'erase')}${team.scen(g.s!).lands ? b('tab:premises', '🏠', 'Land', g.tab === 'premises') : ''}
-      <hr><h5>View</h5>
-      ${b('overlay:noise', '🔊', 'Noise', g.stage.overlay === 'noise')}${b('overlay:dust', '🌫️', 'Dust', g.stage.overlay === 'dust')}${b('walls', '🧱', g.stage.wallsUp ? 'Walls up' : 'Walls low', g.stage.wallsUp)}${b('rotcam', '🔄', 'Turn', false)}`)
+    const build = g.buildOpen || t !== 'none'
+    this.set('dock', `${b('build', '🏗️', 'Build', build)}
+      ${build ? `${b('tool:room', '🧱', 'Rooms', t === 'room')}${b('tool:item', '🪑', 'Equip', t === 'item' || t === 'move')}${b('tool:door', '🚪', 'Door', t === 'door')}${b('tool:window', '🪟', 'Window', t === 'window')}${b('tool:erase', '🧨', 'Remove', t === 'erase')}${team.scen(g.s!).lands ? b('tab:premises', '🏠', 'Land', g.tab === 'premises') : ''}<hr>` : ''}
+      ${b('viewmenu', '👁️', 'View', g.viewOpen)}
+      ${g.viewOpen ? `${b('overlay:noise', '🔊', 'Noise', g.stage.overlay === 'noise')}${b('overlay:dust', '🌫️', 'Dust', g.stage.overlay === 'dust')}${b('walls', '🧱', g.stage.wallsUp ? 'Walls up' : 'Walls low', g.stage.wallsUp)}${b('rotcam', '🔄', 'Turn', false)}` : ''}`)
   }
 
   private renderRail(s: State) {
@@ -505,7 +506,7 @@ export class UI {
         <div class="cols"><div><h4>The season</h4><p>Each winter you choose a concept and your designers draw a <b>new car</b>: build it and fit it before round 1, then upgrade it race by race. Finish in the top two of a career season to move up a series.</p><h4>The week</h4><p>Monday to Friday you develop the cars. The transporter leaves <b>Friday 18:00</b>; whatever is not on the car stays behind. Sunday is race day.</p>
         <h4>An upgrade</h4><p><b>Design</b> (designers at CAD desks) → <b>Test</b> (tunnel, rig or dyno; optional but wise) → <b>Build</b> (karts: a mechanic at a workbench; cars: clean room, autoclave, machines, or buy from a supplier) → <b>Fit</b> (mechanics in the race bay).</p>
         <h4>Why layout matters</h4><p><b>Noise</b> leaks through walls and pours through doors; designers, engineers and drivers work slowly in a racket. <b>Dust</b> drifts through doorways and ruins carbon parts. <b>Distance</b> is time: everything is carried by hand.</p></div>
-        <div><h4>Building</h4><p><b>Rooms</b>: pick a type and drag. Start the drag inside a room of the same type to extend it. <b>Remove</b> tears floor out. <b>Door</b> and <b>Window</b>: click a wall.</p>
+        <div><h4>Building</h4><p>Open <b>Build</b> on the left. <b>Rooms</b>: pick a type and drag. Start the drag inside a room of the same type to extend it. <b>Remove</b> tears floor out. <b>Door</b> and <b>Window</b>: click a wall.</p>
         <h4>Points</h4><p>Every design earns 💡 <b>design points</b> and every part 🔧 <b>quality points</b>. Better people and better tools land more of them. Drag a finished part onto a car to fit it.</p><h4>Controls</h4><p>Drag to move the view · wheel or pinch to zoom · <b>Q/E</b> turn · <b>R</b> rotate an item · <b>Space</b> pause · <b>1 2 3</b> speed · <b>Esc</b> drop the tool · right-click cancels.</p>
         <h4>Overlays</h4><p>The <b>Noise</b> and <b>Dust</b> buttons colour every room from green to red.</p></div></div>
         ${btn('help', 'Got it', 'big')}</div></div>`)

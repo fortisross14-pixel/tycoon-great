@@ -21,6 +21,7 @@ export class Game {
   tab = 'goals'
   itemCat = 'bay'
   staffOpen = ''
+  buildOpen = false; viewOpen = false
   private lastPage: Record<string, string> = {}
   private partDrag: { wi: number; sx: number; sy: number; moved: boolean; ghost: HTMLElement | null; el: HTMLElement } | null = null
   menuOpen = false; helpOpen = false; briefOpen = false
@@ -98,6 +99,8 @@ export class Game {
       case 'overlay': this.stage.overlay = this.stage.overlay === p1 ? 'none' : p1 as Overlay; break
       case 'walls': this.stage.wallsUp = !this.stage.wallsUp; break
       case 'rotcam': this.stage.rotate(1); break
+      case 'build': if (this.buildOpen || this.tool.kind !== 'none') { this.buildOpen = false; this.setTool({ kind: 'none', rot: 0 }) } else this.buildOpen = true; break
+      case 'viewmenu': this.viewOpen = !this.viewOpen; break
       case 'tab': this.tab = this.tab === p1 ? '' : p1; this.remember(); break
       case 'page': this.tab = p1; this.remember(); break
       case 'menu2': {
