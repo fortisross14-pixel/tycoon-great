@@ -1,4 +1,4 @@
-import { AREA, AREAS, BUDGETS, FIRST, ITEM, ITEM_NEED, KPROTO, LAST, MATS, MILESTONE, ROOM_NEED, SECTOR_BUFF, type BuffId, type RoomTypeId, RIVALS, ROLE, ROOM, SCENARIO, SIZES, SPONSORS, TECH, TIERS, fmtMoney, type AreaId, type Goal, type MatId, type RoleId, type TierDef, type LandDef } from '../data'
+import { AREA, AREAS, BUDGETS, FIRST, ITEM, ITEM_NEED, KPROTO, LAST, MATS, MILESTONE, ROOM_NEED, SECTOR_BUFF, type BuffId, type RoomTypeId, RIVALS, ROLE, ROOM, SCENARIO, SIZES, SPONSORS, TECH, TIERS, fmtMoney, type AreaId, type Goal, type MatId, type RoleId, type TierDef, type LandDef, SPEC_SLOTS, SPEC_SLOT, BASIC_SPEC, type SpecSlot, type SpecOpt, type TrackKind } from '../data'
 import { simulateRace } from '../race/race'
 import { TRACKS, trackById } from '../race/tracks'
 import type { Entrant } from '../race/types'
@@ -76,7 +76,7 @@ export function applyIdentity(s: State) {
   const own = s.sponsors.find(x => x.slot === 'title'), par = s.sponsors.find(x => x.slot === 'partner')
   const name = own ? `${own.short ?? own.name} Racing` : par ? `${s.baseName}-${par.short ?? par.name}` : s.baseName
   const color = own ? own.color : s.baseColor
-  const acc = (own ? s.sponsors.find(x => x.slot === 'supplier') : par ?? s.sponsors.find(x => x.slot === 'supplier'))?.color ?? '#141a22'
+  const acc = (own ? s.sponsors.find(x => x.slot === 'supplier')?.color : par?.color) ?? s.baseColor2 ?? '#141a22'
   if (name !== s.teamName || color !== s.color || acc !== s.color2) { s.teamName = name; s.color = color; s.color2 = acc; s.planV++ }
 }
 
@@ -240,7 +240,7 @@ export function newGame(scenarioId: string, seed = 12345, teamName = 'Apex Works
     tourPrice: 15, toursOpen: true, visitorsToday: 0, visitorsWeek: 0, visitorsBestWeek: 0, tourRating: 0, tourN: 0,
     noiseBoundary: 40, quietWeeks: 0, finedThisWeek: false, capSpent: 0,
     bestSeasonPoints: 0, bestPos: 99, lastPos: 0, medals: [], promoted: sc.tier, over: null, brokeDays: 0,
-    entered: !sc.fromScratch, unlocks: ['start'], unlockQueue: [], baseName: teamName, baseColor: color, logo, careerPts: 0, autoFit: false, fx: [], fxId: 0,
+    entered: !sc.fromScratch, unlocks: ['start'], unlockQueue: [], baseName: teamName, baseColor: color, baseColor2: color2, spec: { ...BASIC_SPEC }, logo, careerPts: 0, autoFit: false, fx: [], fxId: 0,
     land: 0, landRect: null, concept: 'balanced', conceptPick: false,
     pendingRace: null, lastRace: null, event: null, eventCool: 5, eventsSeen: [], alerts: [], log: [], hist: [], designBoost: 0, hints: [],
   }
@@ -277,7 +277,7 @@ export function carPace(s: State, c: number, w: { aero: number; chassis: number;
   const car = s.cars[c], d = driverOf(s, c)?.drv
   const eng = tier(s).engine[s.engine].level
   let p = 3 * w.aero * carLevel(s, c, 'aero') + 3 * w.chassis * carLevel(s, c, 'chassis') + 3 * w.power * (carLevel(s, c, 'power') + eng) + 0.5 * carLevel(s, c, 'systems')
-  if (d) p += d.skill + 3 * (s.setup * 0.55 + d.prep * 0.45) + d.fitness * 0.5
+  if (d) p += d.skill + 3 * (s.setup * 0.55 + d.prep * 0.45) * (1 + specSum(s, 'adjust')) + d.fitness * 0.5
   p += buff(s, 'power') * 8 * s.tier
   if (car.damage > 0) p -= 150
   return p + conceptBonus(s, kind)
@@ -289,11 +289,32 @@ export const CONCEPTS: Record<State['concept'], { name: string; blurb: string }>
   balanced: { name: 'All-rounder', blurb: 'A little quicker everywhere' },
 }
 export function conceptBonus(s: State, kind: string): number {
-  return s.concept === 'balanced' ? 22 : s.concept === kind ? 70 : 0
+  const k = kind as TrackKind
+  return 22 + Math.round(SPEC_SLOTS.reduce((t, sl) => t + (specOpt(s, sl.id).pace[k] ?? 0), 0) * (0.8 + 0.2 * s.tier))
 }
+/* --- the car spec ------------------------------------------------------------ */
+export const specOf = (s: State) => s.spec ?? { ...BASIC_SPEC }
+export function specOpt(s: State, slot: SpecSlot): SpecOpt {
+  const d = SPEC_SLOT[slot]
+  return d.opts.find(o => o.id === specOf(s)[slot]) ?? d.opts[0]
+}
+export const specSum = (s: State, k: 'rel' | 'adjust' | 'crash') => SPEC_SLOTS.reduce((t, sl) => t + (specOpt(s, sl.id)[k] ?? 0), 0)
+export const optOpen = (s: State, o: SpecOpt) => !o.feat || hasFeat(s, o.feat)
+/** the spec can change while the new car is still on the drawing board */
+export const specOpen = (s: State) => (!s.cars.some(c => c.built) && !s.projects.some(p => p.first && p.state !== 'design')) || s.projects.some(p => p.launch && p.state === 'design')
+export function setSpec(s: State, slot: SpecSlot, id: string): string | null {
+  const o = SPEC_SLOT[slot]?.opts.find(x => x.id === id)
+  if (!o) return 'No such choice'
+  if (!optOpen(s, o)) return 'Not unlocked yet'
+  if (!specOpen(s)) return 'The car is already built: the next chance is the new car next winter'
+  s.spec = { ...specOf(s), [slot]: id }
+  return null
+}
+/** how the spec suits each kind of circuit, after the tier scaling */
+export const specFit = (s: State, k: TrackKind) => conceptBonus(s, k) - 22
 export function carReliability(s: State, c: number): number {
   const car = s.cars[c]
-  return clamp(0.86 + tier(s).engine[s.engine].rel + carLevel(s, c, 'systems') / 5000 + (car.serviced ? 0.045 : -0.07) - car.flaws * 0.09 + buff(s, 'reliab') * 0.008, 0.4, 0.985)
+  return clamp(0.86 + tier(s).engine[s.engine].rel + carLevel(s, c, 'systems') / 5000 + (car.serviced ? 0.045 : -0.07) - car.flaws * 0.09 + buff(s, 'reliab') * 0.008 + specSum(s, 'rel'), 0.4, 0.99)
 }
 export function rivalPace(s: State, i: number, kind: string, second: boolean): number {
   const r = s.rivals[i]
@@ -595,7 +616,7 @@ export function buildEntrants(s: State): Entrant[] {
     const d = driverOf(s, c)
     if (!s.cars[c].built || !d) continue
     const nm = d ? `${d.name.split(' ')[0][0]}. ${d.name.split(' ').slice(1).join(' ')}` : `Car ${c + 1}`
-    paces.push({ pace: carPace(s, c, tr.weights, tr.kind), e: { id: `player${c}`, teamId: 'player', teamName: s.teamName, driver: nm, color: s.color, isPlayer: true, qualiDelta: -(d?.drv?.quali ?? 0) / 1000, reliability: carReliability(s, c), crashRisk: (d?.drv?.crash ?? 0.08) * (1.25 - (d?.drv?.fitness ?? 50) / 200), pitTime: pitTime(s), stops: s.strategy.stops[c], push: s.strategy.push[c] } })
+    paces.push({ pace: carPace(s, c, tr.weights, tr.kind), e: { id: `player${c}`, teamId: 'player', teamName: s.teamName, driver: nm, color: s.color, isPlayer: true, qualiDelta: -(d?.drv?.quali ?? 0) / 1000, reliability: carReliability(s, c), crashRisk: (d?.drv?.crash ?? 0.08) * (1.25 - (d?.drv?.fitness ?? 50) / 200) * (1 + specSum(s, 'crash')), pitTime: pitTime(s), stops: s.strategy.stops[c], push: s.strategy.push[c] } })
   }
   const mean = paces.reduce((t, p) => t + p.pace, 0) / paces.length
   return paces.map(p => ({ ...p.e, lapDelta: -(p.pace - mean) / 1000 }))
@@ -739,8 +760,8 @@ function nextSeason(s: State, promote: boolean) {
   const mixTxt = Object.entries(mix).map(([k, n]) => `${n} ${k}`).join(', ')
   s.concept = 'balanced'
   s.event = { id: 'season', title: promoted ? `Welcome to the ${nt.name}` : sandbox(s) ? `Season ${s.season} begins` : `Season ${s.season - 1} complete: P${pos}`,
-    text: `Winter. The rules change and ${sandbox(s) && !promoted ? 'part' : 'half'} of what the old car knew is lost, so your designers start on a new one: a chassis and an aero package, free to design, and yours to build and fit before the first race in ${promoted ? 'three' : 'two'} weeks. The entry fee has been paid. Next season's circuits: ${mixTxt}. What kind of car should it be?`,
-    options: (['downforce', 'power', 'street', 'balanced'] as const).map(k => ({ label: CONCEPTS[k].name, note: CONCEPTS[k].blurb + (mix[k] ? ` (${mix[k]} of ${s.calendar.length} races)` : ''), act: 'concept:' + k })) }
+    text: `Winter. The rules change and ${sandbox(s) && !promoted ? 'part' : 'half'} of what the old car knew is lost, so your designers start on a new one, to build and fit before the first race in ${promoted ? 'three' : 'two'} weeks. Next season: ${mixTxt}. Choose its engine, aero, chassis and systems in Develop.`,
+    options: [{ label: 'Design the new car', note: 'Pick the spec while it is on the drawing board', act: 'spec' }] }
 }
 
 /* --- visitors ------------------------------------------------------------ */

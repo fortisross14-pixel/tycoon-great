@@ -1,4 +1,4 @@
-import { AREA, AREAS, BUDGETS, BUFF, DOW, ITEM, ITEMS, LOGOS, MATS, MILESTONE, MILESTONES, ROLE, ROLES, ROOM, ROOMS, SCENARIO, SCENARIOS, SIZES, TECHS, TIERS, WALLS, fmtMoney, type RoleId, type RoomTypeId } from '../data'
+import { AREA, AREAS, BUDGETS, BUFF, DOW, ITEM, ITEMS, LOGOS, MATS, MILESTONE, MILESTONES, ROLE, ROLES, ROOM, ROOMS, SCENARIO, SCENARIOS, SIZES, TECHS, TIERS, WALLS, fmtMoney, type RoleId, type RoomTypeId, SPEC_SLOTS, KIND_NAME } from '../data'
 import { trackById } from '../race/tracks'
 import { focus, roomQuality } from '../sim/env'
 import { sellValue } from '../sim/plan'
@@ -35,6 +35,7 @@ export function menus(s: State) {
 /** the next milestone the player has not reached */
 export const nextMilestone = (s: State) => team.sandbox(s) ? MILESTONES.find(m => !s.unlocks.includes(m.id)) ?? null : null
 const need = (id: string) => `🔒 ${MILESTONE[id].title}`
+const duo = (a: string, b?: string) => b ? `linear-gradient(135deg, ${a} 62%, ${b} 62%)` : a
 /** the car from above, in the team's colours, with its sponsors on it */
 export function livery(s: State, wide = false): string {
   const kart = !!team.tier(s).kart, c1 = s.color, c2 = s.color2
@@ -204,7 +205,11 @@ export class UI {
     this.last[id] = html
     const el = this.el(id)
     const sc = el.querySelector('.scroll')?.scrollTop ?? 0
+    const act = document.activeElement as HTMLInputElement | null
+    const key = act && el.contains(act) ? act.dataset?.in : undefined
+    const sel = key ? [act!.selectionStart ?? 0, act!.selectionEnd ?? 0] : null
     el.innerHTML = html
+    if (key) { const n = el.querySelector(`[data-in="${key}"]`) as HTMLInputElement | null; if (n) { n.focus(); n.setSelectionRange(sel![0], sel![1]) } }
     const ns = el.querySelector('.scroll'); if (ns) ns.scrollTop = sc
   }
   toast(text: string, tone = 'info') { this.toasts.push({ text, tone, until: performance.now() + 6000 }); if (this.toasts.length > 4) this.toasts.shift() }
@@ -242,7 +247,7 @@ export class UI {
         : `<div class="chip" data-a="tab:season">${s.entered ? 'Off-season' : '🏁 Not racing yet'}</div>`
     const al = s.alerts.length
     this.set('top', `
-      <div class="chip teamchip" data-a="tab:goals"><i class="badge" style="background:${s.color}">${s.logo ?? '🏁'}</i><b>${esc(s.teamName)}</b></div>
+      <div class="chip teamchip" data-a="tab:goals"><i class="badge" style="background:${duo(s.color, s.color2)}">${s.logo ?? '🏁'}</i><b>${esc(s.teamName)}</b></div>
       <div class="chip money ${s.money < 0 ? 'bad' : ''}" data-a="tab:money">${fmtMoney(s.money)}${s.debt ? `<small>debt ${fmtMoney(s.debt)}</small>` : ''}</div>
       <div class="chip" data-a="tab:season">P${team.position(s)} · ${s.points} pts<small>${team.tier(s).short} S${s.season}</small></div>
       <div class="chip">👥 ${s.fans.toLocaleString('en-US')}</div>
@@ -346,7 +351,7 @@ export class UI {
     if (team.sandbox(s)) {
       const nm = nextMilestone(s)
       return `<h3>Overview</h3><!--body-->
-        <div class="box teamcard"><i class="badge big" style="background:${s.color}">${s.logo}</i><div><b>${esc(s.teamName)}</b><small class="muted">${team.tier(s).name} · season ${s.season} · ${s.wins} win${s.wins === 1 ? '' : 's'} · ${s.podiums} podium${s.podiums === 1 ? '' : 's'}</small></div></div>
+        <div class="box teamcard"><i class="badge big" style="background:${duo(s.color, s.color2)}">${s.logo}</i><div><b>${esc(s.teamName)}</b><small class="muted">${team.tier(s).name} · season ${s.season} · ${s.wins} win${s.wins === 1 ? '' : 's'} · ${s.podiums} podium${s.podiums === 1 ? '' : 's'}</small></div></div>
         ${livery(s, true)}
         <h4>Your road so far</h4>
         ${MILESTONES.filter(m => m.id !== 'start').map(m => { const got = s.unlocks.includes(m.id), nx = m === nm; return `<div class="box mile ${got ? 'done' : nx ? 'on' : 'dim'}"><div class="arow"><b>${got ? '✓' : nx ? '▶' : '🔒'} ${m.how}</b></div><small>${got || nx ? `Unlocks: ${m.gives}` : 'Keeps its secrets for now'}</small></div>` }).join('')}
@@ -371,15 +376,19 @@ export class UI {
     const cap = team.capLeft(s), kart = !!team.tier(s).kart, veh = kart ? 'Kart' : 'Car'
     const built = s.cars.some(c => c.built), bud = this.g.budget
     const first = s.projects.some(p => p.first)
-    const budRow = `<div class="box"><div class="arow"><b>Budget</b><span class="muted">${BUDGETS[bud].blurb}</span></div><div class="row3">${BUDGETS.map((b, i) => btn(`budget:${i}`, `${b.name}<small>${b.bonus ? (b.bonus > 0 ? '+' : '') + Math.round(b.bonus * 100) + '% points' : 'normal'}</small>`, 'stack ' + (bud === i ? 'on' : ''))).join('')}</div></div>`
-    const why = `<div class="box"><b>What decides the points</b><div class="line"><span>👷 The engineer and the mechanic</span><span>stars</span></div><div class="line"><span>🛠️ Their desk and tools</span><span>equipment</span></div><div class="line"><span>🏠 The room they work in</span><span>room quality</span></div><div class="line"><span>💰 The budget you set</span><span>${BUDGETS[bud].name}</span></div><div class="line"><span>🤝 Sponsors</span><span>${team.buff(s, 'design') + team.buff(s, 'quality') ? 'helping' : 'none yet'}</span></div><div class="line"><span>🎲 And a bit of luck</span><span></span></div></div>`
+    const budRow = `<div class="box"><div class="arow"><b>Budget</b><span class="muted">${BUDGETS[bud].blurb}</span></div><div class="row3">${BUDGETS.map((b, i) => btn(`budget:${i}`, `${b.name}${this.g.info ? `<small>${b.bonus ? (b.bonus > 0 ? '+' : '') + Math.round(b.bonus * 100) + '% points' : 'normal'}</small>` : ''}`, 'stack ' + (bud === i ? 'on' : ''))).join('')}</div></div>`
+    const info = this.g.info
+    const ib = btn('info', 'ⓘ', 'small ibtn ' + (info ? 'on' : ''), false, 'Show the details')
+    const spec = this.specBox(s, kart, ib)
+    const why = !info ? '' : `<div class="box"><b>What decides the points</b><div class="line"><span>👷 The engineer and the mechanic</span><span>stars</span></div><div class="line"><span>🛠️ Their desk and tools</span><span>equipment</span></div><div class="line"><span>🏠 The room they work in</span><span>room quality</span></div><div class="line"><span>💰 The budget you set</span><span>${BUDGETS[bud].name}</span></div><div class="line"><span>🤝 Sponsors</span><span>${team.buff(s, 'design') + team.buff(s, 'quality') ? 'helping' : 'none yet'}</span></div><div class="line"><span>🎲 And a bit of luck</span><span></span></div></div>`
     if (team.sandbox(s) && !built && !first) return `<h3>Develop</h3><!--body-->
-      <div class="box on"><b>🏎️ Your first kart</b><small class="muted">Your engineer designs it, your mechanic builds it. How much do you want to spend?</small>
-      <div class="row3">${BUDGETS.map((b, i) => btn(`kart:${i}`, `${b.name}<small>${fmtMoney(team.KART_COST[i])}</small><small>${b.bonus ? (b.bonus > 0 ? '+' : '') + Math.round(b.bonus * 100) + '% points' : 'normal'}</small>`, 'stack ' + (i === 1 ? 'on' : ''), s.money < team.KART_COST[i])).join('')}</div></div>${why}`
+      ${spec}
+      <div class="box on"><b>🏎️ Build it</b><small class="muted">How much do you want to spend?</small>
+      <div class="row3">${BUDGETS.map((b, i) => btn(`kart:${i}`, `${b.name}<small>${fmtMoney(team.KART_COST[i])}</small>${info ? `<small>${b.bonus ? (b.bonus > 0 ? '+' : '') + Math.round(b.bonus * 100) + '% points' : 'normal'}</small>` : ''}`, 'stack ' + (i === 1 ? 'on' : ''), s.money < team.KART_COST[i])).join('')}</div></div>${why}`
     const areaRows = AREAS.map(a => {
       const open = team.areaOpen(s, a.id)
-      return `<div class="box area"><div class="arow"><b>${a.icon} ${a.name}</b><span class="muted">${s.cars.map((_, c) => `${veh} ${c + 1}: ${team.carLevel(s, c, a.id)}`).join(' · ')} ms</span></div>
-        ${open ? `<div class="row3">${SIZES.map(z => team.sizeOpen(s, z.id) ? btn(`proj:${a.id}:${z.id}`, `${z.name}<small>${fmtMoney(team.projectCost(s, z.id, bud))} · up to ${z.gain} ms</small><small>${z.bub}💡 ${z.bub}🔧</small>`, 'stack', !built || s.money < team.projectCost(s, z.id, bud)) : btn('', `${z.name}<small>🔒 ${z.id === 'M' ? 'First race' : 'First podium'}</small>`, 'stack', true)).join('')}</div>` : `<small class="muted">🔒 Needs the ${a.id === 'power' ? 'Powertrain Programme' : 'Systems Department'} in Research</small>`}</div>`
+      return `<div class="box area"><div class="arow"><b>${a.icon} ${a.name}</b>${info ? `<span class="muted">${s.cars.map((_, c) => `${veh} ${c + 1}: ${team.carLevel(s, c, a.id)}`).join(' · ')} ms</span>` : ''}</div>
+        ${open ? `<div class="row3">${SIZES.map(z => team.sizeOpen(s, z.id) ? btn(`proj:${a.id}:${z.id}`, `${z.name}<small>${fmtMoney(team.projectCost(s, z.id, bud))}${info ? ` · up to ${z.gain} ms` : ''}</small>${info ? `<small>${z.bub}💡 ${z.bub}🔧</small>` : ''}`, 'stack', !built || s.money < team.projectCost(s, z.id, bud)) : btn('', `${z.name}<small>🔒 ${z.id === 'M' ? 'First race' : 'First podium'}</small>`, 'stack', true)).join('')}</div>` : `<small class="muted">🔒 Needs the ${a.id === 'power' ? 'Powertrain Programme' : 'Systems Department'} in Research</small>`}</div>`
     }).join('')
     const projs = s.projects.filter(p => p.state !== 'done').map(p => {
       const a = AREA[p.area], wis = team.partsOf(s, p.id)
@@ -396,11 +405,38 @@ export class UI {
     }).join('')
     const done = s.projects.filter(p => p.state === 'done' && !p.first)
     return `<h3>Develop</h3><!--body-->
+      ${team.specOpen(s) ? spec : ''}
       ${cap !== null ? `<div class="box ${cap < 50000 ? 'warn' : ''}">Budget cap left this season: <b>${fmtMoney(cap)}</b></div>` : ''}
       <h4>In progress</h4>${projs || '<p class="muted">Nothing in the works. Start one below.</p>'}
-      <h4>Start an upgrade</h4>${built ? budRow : '<p class="muted">Build your first kart before improving it.</p>'}${areaRows}
+      <h4>Start an upgrade ${ib}</h4>${built ? budRow : '<p class="muted">Build your first kart before improving it.</p>'}${areaRows}
+      ${team.specOpen(s) ? '' : spec}
       ${why}
       ${done.length ? `<h4>On the ${veh.toLowerCase()}s</h4>${done.map(p => `<div class="line"><span>${AREA[p.area].icon} ${esc(p.name)}</span><span>${dots(p.d, p.dMax, '💡')} +${p.gain} ms</span></div>`).join('')}` : ''}`
+  }
+
+  /** the big choices for a new car: one row per part of it */
+  private specBox(s: State, kart: boolean, ib: string) {
+    const open = team.specOpen(s), info = this.g.info
+    const rows = SPEC_SLOTS.map(sl => {
+      const cur = team.specOpt(s, sl.id)
+      const opts = !open ? `<b>${cur.name}</b>` : sl.opts.map(o => {
+        const ok = team.optOpen(s, o)
+        return btn(`spec:${sl.id}:${o.id}`, `${ok ? '' : '🔒 '}${o.name}`, 'small ' + (cur.id === o.id ? 'on' : ''), !ok, ok ? o.blurb : 'Unlocks as the team grows: see Team → Overview')
+      }).join('')
+      return `<div class="spec"><span>${sl.icon} ${kart ? sl.kartName : sl.name}</span><div class="tools">${opts}</div>${info && cur.id !== 'basic' ? `<small class="muted">${cur.blurb}</small>` : ''}</div>`
+    }).join('')
+    return `<div class="box ${open ? 'on' : ''}"><div class="arow"><b>${open ? `Design the new ${kart ? 'kart' : 'car'}` : 'The spec'}</b>${open ? ib : '<span class="muted">fixed until next winter</span>'}</div>
+      ${rows}<small class="muted">${this.specLine(s)}</small></div>`
+  }
+  /** one line: what the spec is good and bad at */
+  private specLine(s: State) {
+    const kinds = ['power', 'downforce', 'street', 'balanced'] as const
+    const fit = kinds.map(k => [k, team.specFit(s, k)] as const)
+    const best = fit.filter(f => f[1] >= 25).sort((a, b) => b[1] - a[1]).map(f => KIND_NAME[f[0]])
+    const weak = fit.filter(f => f[1] <= -15).map(f => KIND_NAME[f[0]])
+    const rel = team.specSum(s, 'rel'), crash = team.specSum(s, 'crash'), adj = team.specSum(s, 'adjust')
+    const bits = [best.length ? `Strong on ${best.join(', ')}` : '', weak.length ? `weak on ${weak.join(', ')}` : '', rel > 0.01 ? 'reliable' : rel < -0.01 ? 'fragile' : '', crash < 0 ? 'easy to drive' : crash > 0 ? 'edgy' : '', adj > 0 ? 'adjustable' : ''].filter(Boolean)
+    return bits.length ? bits.join(' · ') : 'Basic all round'
   }
 
   private pCars(s: State) {
@@ -426,7 +462,7 @@ export class UI {
       ${ready.length ? `<h4>Parts ready to fit</h4>${ready.map(w => { const p = s.projects.find(x => x.id === w.proj); return p ? `<div class="box on"><div class="arow"><b>${AREA[w.area].icon} ${esc(p.name)}</b><span class="good">+${team.partGain(p, w.q, w.qMax)} ms</span></div><div class="tools">${team.carsWanting(s, p.id).map(c => btn(`assign:${w.id}:${c}`, `Fit to ${veh} ${c + 1}`, 'small on')).join('') || '<small class="muted">A spare</small>'}</div></div>` : '' }).join('')}` : ''}
       ${cars}${second}
       <div class="box"><div class="line"><span>Fit new parts automatically</span>${btn('autofit', s.autoFit ? 'On' : 'Off', 'small ' + (s.autoFit ? 'on' : ''))}</div><small class="muted">Off: drag each finished part onto the car you want.</small></div>
-      <div class="box"><div class="line"><span>This season's concept</span><span><b>${team.CONCEPTS[s.concept].name}</b></span></div>
+      <div class="box"><div class="line"><span>Spec</span><span><b>${this.specLine(s)}</b></span></div>
       <div class="line"><span>Setup for ${tr ? esc(tr.place) : 'next race'}</span><span>${bar(s.setup, 100)}</span></div>
       <div class="line"><span>Pit stop</span><span><b>${team.pitTime(s).toFixed(2)} s</b> (crew drill ${Math.round(s.pitSkill)}%)</span></div>
       <small class="muted">${team.hasFeat(s, 'raceeng') ? 'Setup: race engineers at telemetry desks. Pit stops: mechanics on a pit-stop rig.' : 'Race engineers and pit-stop practice unlock with your first win.'}</small></div>
@@ -581,7 +617,7 @@ export class UI {
         <div class="col">${btn('menu', 'Back to the factory', 'big')}${btn('save', 'Save now', 'big')}${btn('help', 'How to play', 'big')}${btn('quit', 'Save and quit to title', 'big')}</div></div></div>`)
     } else if (g.helpOpen) {
       this.set('modal', `<div class="veil"><div class="dialog wide"><h2>How it works</h2>
-        <div class="cols"><div><h4>The season</h4><p>Each winter you choose a concept and your designers draw a <b>new car</b>: build it and fit it before round 1, then upgrade it race by race. Finish a season in the top three and you can pay to move up a series.</p><h4>Unlocks</h4><p>You start with two rooms. First kart, first race, first points, first podium, first win: each one opens new rooms, tools and deals. See <b>Team → Overview</b>.</p><h4>The week</h4><p>Monday to Friday you develop the cars. The transporter leaves <b>Friday 18:00</b>; whatever is not on the car stays behind. Sunday is race day.</p>
+        <div class="cols"><div><h4>The season</h4><p>Each winter your designers draw a <b>new car</b>: choose its engine, aero, chassis and systems: build it and fit it before round 1, then upgrade it race by race. Finish a season in the top three and you can pay to move up a series.</p><h4>Unlocks</h4><p>You start with two rooms. First kart, first race, first points, first podium, first win: each one opens new rooms, tools and deals. See <b>Team → Overview</b>.</p><h4>The week</h4><p>Monday to Friday you develop the cars. The transporter leaves <b>Friday 18:00</b>; whatever is not on the car stays behind. Sunday is race day.</p>
         <h4>An upgrade</h4><p><b>Design</b> (designers at CAD desks) → <b>Test</b> (tunnel, rig or dyno; optional but wise) → <b>Build</b> (karts: a mechanic at a parts lathe; cars: clean room, autoclave, machines, or buy from a supplier) → <b>Fit</b> (mechanics in the race bay).</p>
         <h4>Why layout matters</h4><p><b>Noise</b> leaks through walls and pours through doors; designers, engineers and drivers work slowly in a racket. <b>Dust</b> drifts through doorways and ruins carbon parts. <b>Distance</b> is time: everything is carried by hand.</p></div>
         <div><h4>Building</h4><p>Open <b>Build</b> on the left. <b>Rooms</b>: pick a type and drag. Start the drag inside a room of the same type to extend it. <b>Remove</b> tears floor out. <b>Door</b> and <b>Window</b>: click a wall.</p>
@@ -605,14 +641,16 @@ export class UI {
     const g = this.g
     const save = g.hasSave()
     const cols = ['#ff5a36', '#3a86ff', '#3ddc97', '#ffd23f', '#9b5de5', '#f72585', '#2ec4b6', '#e5e5e5']
+    const cols2 = ['#141a22', '#ffffff', '#c0c7d1', '#ffd23f', '#ff5a36', '#3a86ff', '#3ddc97', '#9b5de5']
     this.set('title', `<div class="title"><div class="tbox">
       <div class="logo"><span>APEX</span> WORKS</div><p class="tag2">Two small rooms, one kart, and a long way up.</p>
       ${save ? `<div class="trow">${btn('continue', `Continue: ${esc(save)}`, 'big')}</div>` : ''}
       <div class="create"><h4>Create your team</h4>
-        <div class="crow"><div class="preview"><i class="badge huge" style="background:${g.teamColor}">${g.teamLogo}</i><b>${esc(g.teamName)}</b></div>
+        <div class="crow"><div class="preview"><i class="badge huge" style="background:${duo(g.teamColor, g.teamColor2)}">${g.teamLogo}</i><b>${esc(g.teamName.trim() || 'Apex Works')}</b></div>
         <div class="cform"><label>Team name <input data-in="name" value="${esc(g.teamName)}" maxlength="18"></label>
         <label>Logo</label><div class="logos">${LOGOS.map(l => `<button class="lg ${g.teamLogo === l ? 'on' : ''}" data-a="logo:${l}">${l}</button>`).join('')}</div>
-        <label>Colour</label><div class="swatches">${cols.map(c => `<button class="sw ${g.teamColor === c ? 'on' : ''}" style="background:${c}" data-a="color:${c}"></button>`).join('')}</div></div></div>
+        <label>Main colour</label><div class="swatches">${cols.map(c => `<button class="sw ${g.teamColor === c ? 'on' : ''}" style="background:${c}" data-a="color:${c}"></button>`).join('')}</div>
+        <label>Second colour</label><div class="swatches">${cols2.map(c => `<button class="sw ${g.teamColor2 === c ? 'on' : ''}" style="background:${c}" data-a="color2:${c}"></button>`).join('')}</div></div></div>
         ${btn('start:career', save ? 'Start a new team' : 'Start', 'big go')}
         <p class="muted">You begin on an empty lot with enough money for a garage, an office and one kart. Everything else you earn.</p></div></div></div>`)
   }

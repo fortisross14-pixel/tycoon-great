@@ -10,7 +10,7 @@ A low-poly tycoon about running a racing team's factory. You never drive the car
 - **Sunday decides.** Watch qualifying and the race, with pit stops, failures and overtakes, against nine rival teams.
 - **A team to run.** Ten staff roles, drivers, sponsors, a tech tree, factory tours and a merchandise shop, loans, random events.
 - **A career from nothing.** Start on an empty lot: build a garage and an office, hire an engineer to design a kart and a mechanic to build it, sign a driver and enter the county cup. Then national karts, Club Formula, GP2 and the Formula Apex world championship. Finish a season in the top two to move up.
-- **A new car every winter.** Pick a concept for next season's circuits, design the chassis and aero package, build and fit them before round one, then upgrade race by race.
+- **A new car every winter.** Choose its engine, aero, chassis and systems (Basic at first, more choices unlock as the team grows) to suit next season's circuits, build it before round one, then upgrade race by race.
 - **People and repairs.** Canteen, changing room, training room (idle staff gain skill), gym and simulator for drivers; crashed cars are repaired in the bay.
 - **Four menus.** Car (develop, garage, research), Talent (engineers, mechanics, drivers), Employees, and Team (season, sponsors, money). Building tools sit on the left.
 - **A progressive sandbox.** You create a team (name, logo, colour) and start with two rooms and one kart. First kart, first race, first points, first podium, first win and each new series unlock more rooms, tools, staff and deals.

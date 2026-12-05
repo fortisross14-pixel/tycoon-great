@@ -205,6 +205,8 @@ export interface State {
   landRect: [number, number, number, number] | null   // x0, z0, x1, z1 you may build on
   concept: 'balanced' | 'power' | 'downforce' | 'street'   // this season's car philosophy
   conceptPick: boolean      // the winter choice is waiting
+  spec?: Record<string, string>   // the car spec: engine, aero, chassis, systems
+  baseColor2?: string       // the founder's second colour
   over: null | 'done' | 'bankrupt'
   brokeDays: number
   pendingRace: PendingRace | null

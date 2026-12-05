@@ -523,14 +523,14 @@ export const MILESTONES: MilestoneDef[] = [
   { id: 'start', title: 'A plot and a plan', how: 'Found the team', rooms: ['bay', 'design'], items: ['kartstand', 'drawdesk', 'workbench'], gives: 'Race Bay and Design Office' },
   { id: 'car1', title: 'First kart', how: 'Design and build your first kart', rooms: ['machine'], items: ['lathe', 'toolchest'], feats: ['drivers', 'season', 'develop'],
     gives: 'Drivers · series entry · upgrades · Workshop with a Parts Lathe · Tool Chest' },
-  { id: 'race1', title: 'First race', how: 'Take part in a race', rooms: ['staff', 'wc'], items: ['coffee', 'tree', 'pine', 'bush', 'flag'], feats: ['sponsors', 'sizeM', 'engine'],
-    gives: 'Sponsors · bigger upgrades · engine deals · Canteen and Restroom' },
-  { id: 'points1', title: 'First points', how: 'Score a championship point', items: ['cad', 'whiteboard', 'plant', 'cooler', 'testbench', 'vending', 'sofa', 'bistro'], feats: ['cleaner'],
-    gives: 'CAD Desk · Test Bench · cleaners · comforts for your rooms' },
-  { id: 'podium1', title: 'First podium', how: 'Finish a race in the top three', rooms: ['locker'], items: ['lockers', 'sign', 'flowerbed', 'obench'], feats: ['car2', 'land', 'partner', 'sizeL'],
-    gives: 'A second kart · bigger premises · partner sponsors · big upgrades · Changing Room' },
-  { id: 'win1', title: 'First win', how: 'Win a race', rooms: ['training', 'raceeng'], items: ['pitrig', 'jig', 'fabcell'], feats: ['research', 'slot2', 'raceeng'],
-    gives: 'Research · Race Engineering · Training Room · Pit-Stop Rig · a second sponsor' },
+  { id: 'race1', title: 'First race', how: 'Take part in a race', rooms: ['staff', 'wc'], items: ['coffee', 'tree', 'pine', 'bush', 'flag'], feats: ['sponsors', 'sizeM', 'engine', 'spec_chassis'],
+    gives: 'Sponsors · bigger upgrades · engine deals · chassis choices · Canteen and Restroom' },
+  { id: 'points1', title: 'First points', how: 'Score a championship point', items: ['cad', 'whiteboard', 'plant', 'cooler', 'testbench', 'vending', 'sofa', 'bistro'], feats: ['cleaner', 'spec_aero'],
+    gives: 'Bodywork choices · CAD Desk · Test Bench · cleaners · comforts for your rooms' },
+  { id: 'podium1', title: 'First podium', how: 'Finish a race in the top three', rooms: ['locker'], items: ['lockers', 'sign', 'flowerbed', 'obench'], feats: ['car2', 'land', 'partner', 'sizeL', 'spec_engine'],
+    gives: 'A second kart · engine choices · bigger premises · partner sponsors · big upgrades · Changing Room' },
+  { id: 'win1', title: 'First win', how: 'Win a race', rooms: ['training', 'raceeng'], items: ['pitrig', 'jig', 'fabcell'], feats: ['research', 'slot2', 'raceeng', 'spec_systems'],
+    gives: 'Systems choices · Research · Race Engineering · Training Room · Pit-Stop Rig · a second sponsor' },
   { id: 'tier2', title: 'National licence', how: 'Move up to the National Kart Championship', rooms: ['commercial', 'gym'], items: ['cad2'], feats: ['owner', 'slot3', 'marketer', 'research'],
     gives: 'Team-owner deals · a third sponsor · Commercial Office · Gym' },
   { id: 'tier3', title: 'Racing cars', how: 'Move up to Club Formula', rooms: ['clean', 'stores', 'model', 'qc', 'sim', 'corridor'], items: ['carbay', 'extractor', 'partsrack', 'autoclave', 'autoclave_l', 'cnc', 'cnc5', 'trim'], feats: ['factory', 'stores'],
@@ -542,6 +542,37 @@ export const MILESTONE: Record<string, MilestoneDef> = Object.fromEntries(MILEST
 /** the milestone an item waits for, if it has one of its own */
 export const ITEM_NEED: Record<string, string> = Object.fromEntries(MILESTONES.flatMap(m => (m.items ?? []).map(i => [i, m.id])))
 export const ROOM_NEED: Record<string, string> = Object.fromEntries(MILESTONES.flatMap(m => (m.rooms ?? []).map(r => [r, m.id])))
+/* --- the car spec: a few big choices when a new car is drawn ------- */
+export type SpecSlot = 'engine' | 'aero' | 'chassis' | 'systems'
+export type TrackKind = 'power' | 'downforce' | 'street' | 'balanced'
+export interface SpecOpt { id: string; name: string; feat?: string; pace: Partial<Record<TrackKind, number>>; rel?: number; adjust?: number; crash?: number; blurb: string }
+export interface SpecSlotDef { id: SpecSlot; name: string; kartName: string; icon: string; opts: SpecOpt[] }
+export const SPEC_SLOTS: SpecSlotDef[] = [
+  { id: 'engine', name: 'Engine', kartName: 'Engine', icon: '🔥', opts: [
+    { id: 'basic', name: 'Basic', pace: {}, blurb: 'Plain and honest.' },
+    { id: 'power', name: 'Powerful', feat: 'spec_engine', pace: { power: 60, balanced: 20, downforce: 10 }, rel: -0.03, blurb: 'Flies on the straights. Breaks down a little more.' },
+    { id: 'durable', name: 'Durable', feat: 'spec_engine', pace: { power: -10, balanced: -5 }, rel: 0.045, blurb: 'A touch slower, but it keeps going.' },
+  ] },
+  { id: 'aero', name: 'Aerodynamics', kartName: 'Bodywork', icon: '🪽', opts: [
+    { id: 'basic', name: 'Basic', pace: {}, blurb: 'Plain and honest.' },
+    { id: 'downforce', name: 'High downforce', feat: 'spec_aero', pace: { downforce: 60, street: 20, balanced: 5, power: -30 }, blurb: 'Glued down in fast corners, slow on the straights.' },
+    { id: 'lowdrag', name: 'Low drag', feat: 'spec_aero', pace: { power: 55, balanced: 10, downforce: -30, street: -10 }, blurb: 'Slippery on the straights, nervous in fast corners.' },
+  ] },
+  { id: 'chassis', name: 'Chassis', kartName: 'Chassis', icon: '🛞', opts: [
+    { id: 'basic', name: 'Basic', pace: {}, blurb: 'Plain and honest.' },
+    { id: 'agile', name: 'Sharp in corners', feat: 'spec_chassis', pace: { street: 60, downforce: 20, balanced: 10, power: -15 }, crash: 0.15, blurb: 'Darts into slow corners. Easier to throw off the road.' },
+    { id: 'forgiving', name: 'Forgiving', feat: 'spec_chassis', pace: { balanced: 15, power: 10, street: -5 }, crash: -0.3, blurb: 'Easy to drive at the limit. Fewer crashes.' },
+  ] },
+  { id: 'systems', name: 'Systems', kartName: 'Systems', icon: '⚙️', opts: [
+    { id: 'basic', name: 'Basic', pace: {}, blurb: 'Plain and honest.' },
+    { id: 'robust', name: 'Bulletproof', feat: 'spec_systems', pace: { balanced: -5, power: -5, downforce: -5, street: -5 }, rel: 0.05, blurb: 'Over-built. Almost never fails.' },
+    { id: 'adjust', name: 'Adjustable', feat: 'spec_systems', pace: {}, adjust: 0.4, blurb: 'Tunes to the driver and the circuit: setup work counts for more.' },
+  ] },
+]
+export const SPEC_SLOT: Record<SpecSlot, SpecSlotDef> = Object.fromEntries(SPEC_SLOTS.map(x => [x.id, x])) as Record<SpecSlot, SpecSlotDef>
+export const BASIC_SPEC: Record<SpecSlot, string> = { engine: 'basic', aero: 'basic', chassis: 'basic', systems: 'basic' }
+export const KIND_NAME: Record<TrackKind, string> = { power: 'fast circuits', downforce: 'flowing circuits', street: 'street circuits', balanced: 'all-round circuits' }
+
 export const BUDGETS = [
   { name: 'Shoestring', mult: 0.6, bonus: -0.1, blurb: 'Cheap, and fewer points land' },
   { name: 'Standard', mult: 1, bonus: 0, blurb: 'The sensible middle' },

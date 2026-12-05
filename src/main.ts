@@ -1,5 +1,5 @@
 import './ui/style.css'
-import { ITEM, ROOM, SCENARIO, fmtMoney, type AreaId, type MatId, type RoomTypeId } from './data'
+import { ITEM, ROOM, SCENARIO, fmtMoney, type AreaId, type MatId, type RoomTypeId, type SpecSlot } from './data'
 import { openRaceScreen } from './race/raceScreen'
 import { trackById } from './race/tracks'
 import { recalcEnv } from './sim/env'
@@ -26,7 +26,7 @@ export class Game {
   private partDrag: { wi: number; sx: number; sy: number; moved: boolean; ghost: HTMLElement | null; el: HTMLElement } | null = null
   menuOpen = false; helpOpen = false; briefOpen = false
   medals: Record<string, string[]> = {}
-  teamName = 'Apex Works'; teamColor = '#ff5a36'; teamLogo = '⚡'
+  teamName = 'Apex Works'; teamColor = '#ff5a36'; teamColor2 = '#141a22'; teamLogo = '⚡'; info = false
   budget = 1
   private raceOpen = false
   dragNote = ''
@@ -39,7 +39,7 @@ export class Game {
 
   constructor() {
     try { this.medals = JSON.parse(localStorage.getItem(MEDALS) || '{}') } catch { /* fresh start */ }
-    try { const p = JSON.parse(localStorage.getItem(PREFS) || '{}'); if (p.name) this.teamName = p.name; if (p.color) this.teamColor = p.color; if (p.logo) this.teamLogo = p.logo } catch { /* defaults */ }
+    try { const p = JSON.parse(localStorage.getItem(PREFS) || '{}'); if (p.name) this.teamName = p.name; if (p.color) this.teamColor = p.color; if (p.color2) this.teamColor2 = p.color2; if (p.logo) this.teamLogo = p.logo } catch { /* defaults */ }
     this.ui = new UI(this)
     this.stage = new Stage(document.getElementById('stage') as HTMLCanvasElement, document.getElementById('labels')!)
     this.bind()
@@ -64,8 +64,8 @@ export class Game {
     if (add.length) { this.medals[s.scenario] = [...have, ...add]; try { localStorage.setItem(MEDALS, JSON.stringify(this.medals)) } catch { /* ignore */ } }
   }
 
-  input(k: string, v: string) { if (k === 'name') { this.teamName = v.trim() || 'Apex Works'; this.prefs() } }
-  private prefs() { try { localStorage.setItem(PREFS, JSON.stringify({ name: this.teamName, color: this.teamColor, logo: this.teamLogo })) } catch { /* ignore */ } }
+  input(k: string, v: string) { if (k === 'name') { this.teamName = v.slice(0, 18); this.prefs() } }
+  private prefs() { try { localStorage.setItem(PREFS, JSON.stringify({ name: this.teamName, color: this.teamColor, color2: this.teamColor2, logo: this.teamLogo })) } catch { /* ignore */ } }
 
   toolHelp(): string {
     const t = this.tool
@@ -86,8 +86,9 @@ export class Game {
     const say = (e: string | null) => { if (e) this.ui.toast(e, 'bad') }
     if (!s) {
       if (cmd === 'color') { this.teamColor = p1; this.prefs() }
+      if (cmd === 'color2') { this.teamColor2 = p1; this.prefs() }
       if (cmd === 'logo') { this.teamLogo = p1; this.prefs() }
-      if (cmd === 'start') { this.begin(team.newGame(p1, (Date.now() & 0x7fffffff), this.teamName, this.teamColor, '#141a22', this.teamLogo)); this.briefOpen = true; this.s!.paused = true }
+      if (cmd === 'start') { this.begin(team.newGame(p1, (Date.now() & 0x7fffffff), this.teamName.trim() || 'Apex Works', this.teamColor, this.teamColor2, this.teamLogo)); this.briefOpen = true; this.s!.paused = true }
       if (cmd === 'continue') { try { this.begin(JSON.parse(localStorage.getItem(SAVE)!)) } catch { this.ui.toast('That save could not be read.', 'bad') } }
       return
     }
@@ -125,7 +126,9 @@ export class Game {
       case 'brief': this.briefOpen = false; s.paused = false; break
       case 'save': this.save(); this.ui.toast('Saved.', 'good'); this.menuOpen = false; break
       case 'quit': if (s.over !== 'bankrupt') this.save(); else localStorage.removeItem(SAVE); this.s = null; this.menuOpen = false; break
-      case 'event': team.resolveEvent(s, +p1); break
+      case 'event': { const ev = s.event?.options[+p1]?.act; team.resolveEvent(s, +p1); if (ev === 'spec') this.tab = 'upgrades'; break }
+      case 'spec': say(team.setSpec(s, p1 as SpecSlot, p2)); break
+      case 'info': this.info = !this.info; break
       case 'proj': say(team.startProject(s, p1 as AreaId, p2 as 'S', this.budget)); break
       case 'budget': this.budget = +p1; break
       case 'kart': say(team.firstKart(s, +p1)); if (s.projects.some(p => p.first)) this.tab = ''; break
