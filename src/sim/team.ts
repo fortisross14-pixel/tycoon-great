@@ -1,5 +1,5 @@
 import { AREA, AREAS, BUDGETS, FIRST, ITEM, ITEM_NEED, KPROTO, LAST, MATS, MILESTONE, ROOM_NEED, SECTOR_BUFF, type BuffId, type RoomTypeId, RIVALS, ROLE, ROOM, SCENARIO, SIZES, SPONSORS, TECH, TIERS, fmtMoney, type AreaId, type Goal, type MatId, type RoleId, type TierDef, type LandDef, SPEC_SLOTS, SPEC_SLOT, BASIC_SPEC, type SpecSlot, type SpecOpt, type TrackKind } from '../data'
-import { simulateRace } from '../race/race'
+import { bestStops, simulateRace } from '../race/race'
 import { TRACKS, trackById } from '../race/tracks'
 import type { Entrant } from '../race/types'
 import { roomQuality, viewpoints } from './env'
@@ -290,7 +290,7 @@ export const CONCEPTS: Record<State['concept'], { name: string; blurb: string }>
 }
 export function conceptBonus(s: State, kind: string): number {
   const k = kind as TrackKind
-  return 22 + Math.round(SPEC_SLOTS.reduce((t, sl) => t + (specOpt(s, sl.id).pace[k] ?? 0), 0) * (0.8 + 0.2 * s.tier))
+  return 22 + Math.round(SPEC_SLOTS.reduce((t, sl) => t + (specOpt(s, sl.id).pace[k] ?? 0), 0) * 1.5 * Math.max(1, (tier(s).field[0] - tier(s).field[1]) / 420))
 }
 /* --- the car spec ------------------------------------------------------------ */
 export const specOf = (s: State) => s.spec ?? { ...BASIC_SPEC }
@@ -298,7 +298,7 @@ export function specOpt(s: State, slot: SpecSlot): SpecOpt {
   const d = SPEC_SLOT[slot]
   return d.opts.find(o => o.id === specOf(s)[slot]) ?? d.opts[0]
 }
-export const specSum = (s: State, k: 'rel' | 'adjust' | 'crash') => SPEC_SLOTS.reduce((t, sl) => t + (specOpt(s, sl.id)[k] ?? 0), 0)
+export const specSum = (s: State, k: 'rel' | 'adjust' | 'crash' | 'tyres') => SPEC_SLOTS.reduce((t, sl) => t + (specOpt(s, sl.id)[k] ?? 0), 0)
 export const optOpen = (s: State, o: SpecOpt) => !o.feat || hasFeat(s, o.feat)
 /** the spec can change while the new car is still on the drawing board */
 export const specOpen = (s: State) => (!s.cars.some(c => c.built) && !s.projects.some(p => p.first && p.state !== 'design')) || s.projects.some(p => p.launch && p.state === 'design')
@@ -610,13 +610,13 @@ export function buildEntrants(s: State): Entrant[] {
   const paces: { e: Omit<Entrant, 'lapDelta'>; pace: number }[] = []
   s.rivals.forEach((r, i) => {
     const R = RIVALS[i]
-    for (let k = 0; k < tier(s).cars; k++) paces.push({ pace: rivalPace(s, i, tr.kind, k === 1), e: { id: `${r.id}${k}`, teamId: r.id, teamName: R.name, driver: k ? r.d2 : r.d1, color: R.color, isPlayer: false, qualiDelta: rr(s, -0.15, 0.15), reliability: r.rel, crashRisk: 0.05 + R.rank * 0.004, pitTime: r.pit, stops: rnd(s) < 0.6 ? 1 : 2, push: false } })
+    for (let k = 0; k < tier(s).cars; k++) paces.push({ pace: rivalPace(s, i, tr.kind, k === 1), e: { id: `${r.id}${k}`, teamId: r.id, teamName: R.name, driver: k ? r.d2 : r.d1, color: R.color, isPlayer: false, qualiDelta: rr(s, -0.15, 0.15), reliability: r.rel, crashRisk: 0.05 + R.rank * 0.004, pitTime: r.pit, stops: rnd(s) < 0.75 ? bestStops(tr) : (3 - bestStops(tr)) as 1 | 2, push: false } })
   })
   for (let c = 0; c < s.cars.length; c++) {
     const d = driverOf(s, c)
     if (!s.cars[c].built || !d) continue
     const nm = d ? `${d.name.split(' ')[0][0]}. ${d.name.split(' ').slice(1).join(' ')}` : `Car ${c + 1}`
-    paces.push({ pace: carPace(s, c, tr.weights, tr.kind), e: { id: `player${c}`, teamId: 'player', teamName: s.teamName, driver: nm, color: s.color, isPlayer: true, qualiDelta: -(d?.drv?.quali ?? 0) / 1000, reliability: carReliability(s, c), crashRisk: (d?.drv?.crash ?? 0.08) * (1.25 - (d?.drv?.fitness ?? 50) / 200) * (1 + specSum(s, 'crash')), pitTime: pitTime(s), stops: s.strategy.stops[c], push: s.strategy.push[c] } })
+    paces.push({ pace: carPace(s, c, tr.weights, tr.kind), e: { id: `player${c}`, teamId: 'player', teamName: s.teamName, driver: nm, color: s.color, isPlayer: true, qualiDelta: -(d?.drv?.quali ?? 0) / 1000, reliability: carReliability(s, c), crashRisk: (d?.drv?.crash ?? 0.08) * (1.25 - (d?.drv?.fitness ?? 50) / 200) * (1 + specSum(s, 'crash')), pitTime: pitTime(s), stops: s.strategy.stops[c] ?? 1, push: !!s.strategy.push[c], tyreWear: 1 + specSum(s, 'tyres') } })
   }
   const mean = paces.reduce((t, p) => t + p.pace, 0) / paces.length
   return paces.map(p => ({ ...p.e, lapDelta: -(p.pace - mean) / 1000 }))

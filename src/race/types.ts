@@ -34,8 +34,10 @@ export interface Entrant {
   /** mean stationary pit-stop time in seconds (2.2 superb .. 5 poor) */
   pitTime: number
   stops: 1 | 2
-  /** engine turned up: about 0.15 s/lap faster, reliability chance multiplied by 0.93 */
+  /** engine turned up: about 0.15 s/lap faster, reliability chance multiplied by 0.93, crash risk x1.5 */
   push: boolean
+  /** tyre wear multiplier from the car's set-up: 1 normal, above 1 harder on tyres */
+  tyreWear?: number
 }
 
 export interface RaceEvent {

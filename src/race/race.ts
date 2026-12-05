@@ -95,6 +95,13 @@ interface Cand {
 
 // ---------------------------------------------------------------- the race
 
+/** how hard a circuit is on tyres: 1 is average */
+/** a pushed engine: quicker, but a fragile car breaks and a wild driver crashes */
+const PUSH_GAIN = 0.1, PUSH_REL = 1.5, PUSH_CRASH = 1.8
+export const tyreStress = (t: TrackDef) => 0.4 + 1.4 * t.overtaking
+/** the stop count that usually pays at a circuit (for a car that is normal on its tyres) */
+export const bestStops = (t: TrackDef, wear = 1): 1 | 2 => tyreStress(t) * wear >= 1.3 ? 2 : 1
+
 export function simulateRace(track: TrackDef, entrants: Entrant[], seed: number): RaceResultDetail {
   const rng = makeRng(seed ^ 0x51ed270b)
   const txt = makeRng((seed ^ 0x2545f491) + 77) // separate stream: wording never changes the race
@@ -122,6 +129,9 @@ export function simulateRace(track: TrackDef, entrants: Entrant[], seed: number)
   // Two-stoppers run a softer tyre: quicker per lap, wears faster. The pace gain is sized so
   // the extra stop roughly pays for itself in clear air.
   const softGain = (0.8 * (track.pitLoss + 3)) / laps
+  // easy-passing circuits are hard on tyres: there, losing places in the pits costs little
+  // and fresh rubber wins them back. Processional circuits reward track position.
+  const stress = tyreStress(track)
   const cars: Car[] = gridEntrants.map((e, gi) => {
     const two = e.stops === 2
     const stopLaps: number[] = []
@@ -134,10 +144,10 @@ export function simulateRace(track: TrackDef, entrants: Entrant[], seed: number)
         stopLaps.push(clamp(Math.round(laps * rng.range(0.42, 0.58)), 2, laps - 2))
       }
     }
-    const relChance = clamp(e.reliability * (e.push ? 0.93 : 1), 0, 1)
+    const relChance = clamp(e.reliability - (e.push ? PUSH_REL * (1 - e.reliability) + 0.02 : 0), 0, 1)
     const fails = rng.next() < 1 - relChance
     const failLap = fails ? rng.int(1, laps) : 0
-    const crashes = rng.next() < e.crashRisk
+    const crashes = rng.next() < e.crashRisk * (e.push ? PUSH_CRASH : 1)
     const crashLap = crashes ? rng.int(1, laps) : 0
     const crashRetire = rng.next() < 0.6
     const crashLoss = rng.range(8, 25)
@@ -146,8 +156,8 @@ export function simulateRace(track: TrackDef, entrants: Entrant[], seed: number)
       T: gi * 0.28,
       running: true, status: 'finished',
       form: rng.gauss() * 0.12,
-      wear: two ? rng.range(0.044, 0.05) : rng.range(0.03, 0.038),
-      compound: two ? -softGain : 0,
+      wear: (two ? rng.range(0.044, 0.05) : rng.range(0.03, 0.038)) * (e.tyreWear ?? 1),
+      compound: two ? -softGain * stress * (e.tyreWear ?? 1) : 0,
       tyreAge: 0, stopLaps, pitLaps: [],
       failLap, crashLap, crashRetire, crashLoss,
       damaged: false, bestLap: Infinity, lapsDone: 0, retiredOrder: 0,
@@ -257,7 +267,7 @@ export function simulateRace(track: TrackDef, entrants: Entrant[], seed: number)
     for (const c of prev) {
       if (!c.running) continue
       let raw = lt + c.e.lapDelta + c.form + rng.gauss() * 0.25 + c.tyreAge * c.wear + c.compound + fuel
-      if (c.e.push) raw -= 0.15
+      if (c.e.push) raw -= PUSH_GAIN
       if (lap === 1) raw += 3 + rng.gauss() * 0.45
       c.raw = raw
 

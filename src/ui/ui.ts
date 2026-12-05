@@ -5,6 +5,8 @@ import { sellValue } from '../sim/plan'
 import { bayOf, endHour, staffed, stepsOf } from '../sim/sim'
 import { day, dow, hour, type Agent, type State } from '../sim/state'
 import * as team from '../sim/team'
+import { bestStops } from '../race/race'
+import type { TrackDef } from '../race/types'
 import type { Game } from '../main'
 
 /* ============================================================
@@ -428,6 +430,12 @@ export class UI {
     return `<div class="box ${open ? 'on' : ''}"><div class="arow"><b>${open ? `Design the new ${kart ? 'kart' : 'car'}` : 'The spec'}</b>${open ? ib : '<span class="muted">fixed until next winter</span>'}</div>
       ${rows}<small class="muted">${this.specLine(s)}</small></div>`
   }
+  /** what the circuit asks of the race plan; the race engineer spells it out once you have one */
+  private planHint(s: State, tr: TrackDef) {
+    const pass = tr.overtaking >= 0.6 ? 'easy to pass, hard on tyres' : tr.overtaking <= 0.35 ? 'hard to pass, easy on tyres' : 'some passing'
+    const advice = team.hasFeat(s, 'raceeng') ? ` Race engineer: ${bestStops(tr, 1 + team.specSum(s, 'tyres')) === 2 ? 'two stops' : 'one stop'}${team.carReliability(s, 0) >= 0.9 ? ', the car can take a push' : ', don\'t push this car'}.` : ''
+    return `${esc(tr.place)}: ${pass}.${advice}`
+  }
   /** one line: what the spec is good and bad at */
   private specLine(s: State) {
     const kinds = ['power', 'downforce', 'street', 'balanced'] as const
@@ -450,9 +458,10 @@ export class UI {
         ${AREAS.filter(a => team.areaOpen(s, a.id) || a.id === 'aero' || a.id === 'chassis').map(a => `<div class="line"><span>${a.icon} ${a.name}</span><span>${team.carLevel(s, c, a.id)} ms</span></div>`).join('')}
         <div class="line"><span>Reliability</span><span class="${rel < 0.85 ? 'bad' : ''}">${Math.round(rel * 100)}%</span></div>
         <div class="line"><span>Service</span><span>${car.serviced && car.damage <= 0 ? '<span class="good">Ready</span>' : car.damage > 0 ? `<span class="bad">Damaged: ${car.damage} h repair, about ${fmtMoney(car.damage * 1500 * t.money)}</span>` : '<span class="warn">Needs its service</span>'}</span></div>
-        ${dv ? `<div class="line"><span>Driver pace</span><span>${Math.round(dv.skill)} ms</span></div><div class="line"><span>Knows the circuit</span><span>${bar(dv.prep, 100)}</span></div><div class="line"><span>Fitness</span><span>${bar(dv.fitness, 100)}</span></div>` : ''}
+        ${dv ? `<div class="line"><span>Driver pace</span><span>${Math.round(dv.skill)} ms</span></div><div class="line"><span>Mistakes</span><span class="${dv.crash > 0.08 ? 'warn' : ''}">${dv.crash <= 0.06 ? 'Rare' : dv.crash <= 0.08 ? 'Some' : 'Often'}</span></div><div class="line"><span>Knows the circuit</span><span>${bar(dv.prep, 100)}</span></div><div class="line"><span>Fitness</span><span>${bar(dv.fitness, 100)}</span></div>` : ''}
         ${car.lost.map((l, i) => `<div class="line warn"><span>Lost in crash: ${AREA[l.area].name} part</span>${btn(`rebuild:${c}:${i}`, 'Rebuild', 'small')}</div>`).join('')}
-        <div class="tools"><span class="muted">Race plan:</span>${btn(`stops:${c}`, s.strategy.stops[c] === 1 ? 'One stop' : 'Two stops', 'small')}${btn(`push:${c}`, s.strategy.push[c] ? 'Engine: push' : 'Engine: normal', 'small ' + (s.strategy.push[c] ? 'on' : ''), false, 'Push: quicker, more likely to break')}</div></div>`
+        <div class="tools"><span class="muted">Race plan:</span>${btn(`stops:${c}`, (s.strategy.stops[c] ?? 1) === 1 ? 'One stop' : 'Two stops', 'small')}${btn(`push:${c}`, s.strategy.push[c] ? 'Engine: push' : 'Engine: normal', 'small ' + (s.strategy.push[c] ? 'on' : ''), false, 'Push: quicker, but a fragile car breaks and a wild driver crashes')}</div>
+        ${tr && c === 0 ? `<small class="muted">${this.planHint(s, tr)}</small>` : ''}</div>`
     }).join('')
     const second = team.sandbox(s) && s.cars.length < 2 ? (team.hasFeat(s, 'car2')
       ? `<div class="box on"><div class="arow"><b>A second ${veh.toLowerCase()}</b><span>${fmtMoney(team.carFee(s))}</span></div><small class="muted">Registration and a bought-in chassis. Two ${veh.toLowerCase()}s score twice. It needs its own stand and a driver.</small><div class="tools">${btn('buycar', 'Register it', 'small on', s.money < team.carFee(s))}</div></div>`

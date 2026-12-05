@@ -276,13 +276,13 @@ export interface TierDef {
   engine: { name: string; level: number; rel: number; fee: number }[]
 }
 export const TIERS: TierDef[] = [
-  { id: 1, name: 'County Kart Cup', short: 'KART', kart: true, cars: 1, entry: 1500, money: 0.3, prizePerPoint: 420, appearance: 4200, titlePrize: 16000, field: [290, -130], dev: [22, 8], travel: 700,
+  { id: 1, name: 'County Kart Cup', short: 'KART', kart: true, cars: 1, entry: 1500, money: 0.3, prizePerPoint: 420, appearance: 4200, titlePrize: 16000, field: [290, -130], dev: [31, 11], travel: 700,
     engine: [{ name: 'Club engine', level: -40, rel: 0.0, fee: 500 }, { name: 'Tuned engine', level: 40, rel: 0.01, fee: 1600 }, { name: 'Blueprinted engine', level: 110, rel: 0.02, fee: 3600 }] },
-  { id: 2, name: 'National Kart Championship', short: 'NAT', kart: true, cars: 2, entry: 6000, money: 0.55, prizePerPoint: 800, appearance: 7000, titlePrize: 45000, field: [600, 100], dev: [34, 13], travel: 2400,
+  { id: 2, name: 'National Kart Championship', short: 'NAT', kart: true, cars: 2, entry: 6000, money: 0.55, prizePerPoint: 800, appearance: 7000, titlePrize: 45000, field: [600, 100], dev: [48, 18], travel: 2400,
     engine: [{ name: 'Sealed spec engine', level: -40, rel: 0.0, fee: 1500 }, { name: 'Tuner-built engine', level: 60, rel: 0.01, fee: 4500 }, { name: 'Factory race engine', level: 150, rel: 0.02, fee: 9500 }] },
-  { id: 3, name: 'Club Formula', short: 'CF', cars: 2, entry: 20000, money: 1, prizePerPoint: 1800, appearance: 14000, titlePrize: 120000, field: [700, 60], dev: [54, 20], travel: 6000,
+  { id: 3, name: 'Club Formula', short: 'CF', cars: 2, entry: 20000, money: 1, prizePerPoint: 1800, appearance: 14000, titlePrize: 120000, field: [700, 60], dev: [70, 26], travel: 6000,
     engine: [{ name: 'Crate engine', level: -60, rel: 0.0, fee: 4000 }, { name: 'Tuned customer unit', level: 60, rel: 0.01, fee: 11000 }, { name: 'Works-spec lease', level: 170, rel: 0.02, fee: 24000 }] },
-  { id: 4, name: 'Continental GP2', short: 'GP2', cars: 2, entry: 60000, money: 2.6, prizePerPoint: 5200, appearance: 40000, titlePrize: 450000, field: [1500, 650], dev: [125, 50], travel: 18000,
+  { id: 4, name: 'Continental GP2', short: 'GP2', cars: 2, entry: 60000, money: 2.6, prizePerPoint: 5200, appearance: 40000, titlePrize: 450000, field: [1500, 650], dev: [138, 55], travel: 18000,
     engine: [{ name: 'Customer unit', level: 80, rel: 0.0, fee: 14000 }, { name: 'Year-old works unit', level: 230, rel: 0.01, fee: 34000 }, { name: 'Works partnership', level: 380, rel: 0.02, fee: 70000 }] },
   { id: 5, name: 'Formula Apex World Championship', short: 'APEX', cars: 2, entry: 200000, money: 7, prizePerPoint: 16000, appearance: 130000, titlePrize: 2400000, field: [3100, 1850], dev: [250, 95], travel: 60000,
     engine: [{ name: 'Customer power unit', level: 300, rel: 0.0, fee: 60000 }, { name: 'Works-spec power unit', level: 520, rel: 0.01, fee: 130000 }, { name: 'Exclusive works deal', level: 720, rel: 0.02, fee: 260000 }] },
@@ -545,7 +545,7 @@ export const ROOM_NEED: Record<string, string> = Object.fromEntries(MILESTONES.f
 /* --- the car spec: a few big choices when a new car is drawn ------- */
 export type SpecSlot = 'engine' | 'aero' | 'chassis' | 'systems'
 export type TrackKind = 'power' | 'downforce' | 'street' | 'balanced'
-export interface SpecOpt { id: string; name: string; feat?: string; pace: Partial<Record<TrackKind, number>>; rel?: number; adjust?: number; crash?: number; blurb: string }
+export interface SpecOpt { id: string; name: string; feat?: string; pace: Partial<Record<TrackKind, number>>; rel?: number; adjust?: number; crash?: number; tyres?: number; blurb: string }
 export interface SpecSlotDef { id: SpecSlot; name: string; kartName: string; icon: string; opts: SpecOpt[] }
 export const SPEC_SLOTS: SpecSlotDef[] = [
   { id: 'engine', name: 'Engine', kartName: 'Engine', icon: '🔥', opts: [
@@ -560,8 +560,8 @@ export const SPEC_SLOTS: SpecSlotDef[] = [
   ] },
   { id: 'chassis', name: 'Chassis', kartName: 'Chassis', icon: '🛞', opts: [
     { id: 'basic', name: 'Basic', pace: {}, blurb: 'Plain and honest.' },
-    { id: 'agile', name: 'Sharp in corners', feat: 'spec_chassis', pace: { street: 60, downforce: 20, balanced: 10, power: -15 }, crash: 0.15, blurb: 'Darts into slow corners. Easier to throw off the road.' },
-    { id: 'forgiving', name: 'Forgiving', feat: 'spec_chassis', pace: { balanced: 15, power: 10, street: -5 }, crash: -0.3, blurb: 'Easy to drive at the limit. Fewer crashes.' },
+    { id: 'agile', name: 'Sharp in corners', feat: 'spec_chassis', pace: { street: 60, downforce: 20, balanced: 10, power: -15 }, crash: 0.15, tyres: 0.12, blurb: 'Darts into slow corners. Easier to throw off the road, and hard on its tyres.' },
+    { id: 'forgiving', name: 'Forgiving', feat: 'spec_chassis', pace: { balanced: 15, power: 10, street: -5 }, crash: -0.3, tyres: -0.1, blurb: 'Easy to drive at the limit. Fewer crashes, gentle on tyres.' },
   ] },
   { id: 'systems', name: 'Systems', kartName: 'Systems', icon: '⚙️', opts: [
     { id: 'basic', name: 'Basic', pace: {}, blurb: 'Plain and honest.' },

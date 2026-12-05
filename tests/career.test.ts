@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { TIERS, type Layout } from '../src/data'
+import { SPEC_SLOTS, TIERS, type Layout, type TrackKind } from '../src/data'
+import { bestStops } from '../src/race/race'
+import { trackById } from '../src/race/tracks'
 import { applyLayout, removeItem } from '../src/sim/plan'
 import { step } from '../src/sim/sim'
 import * as team from '../src/sim/team'
@@ -66,9 +68,31 @@ function hireUpTo(s: State, role: 'designer' | 'engineer' | 'technician' | 'mach
   }
 }
 
-interface Bot { unit2: boolean; stand2: boolean; start: boolean; rest: boolean; tools: boolean; shop: boolean; unit: boolean; works: boolean; bays: boolean; notes: string[] }
+export type Profile = 'smart' | 'careless' | 'hoarder' | 'plain'
+interface Bot { profile: Profile; unit2: boolean; stand2: boolean; start: boolean; rest: boolean; tools: boolean; shop: boolean; unit: boolean; works: boolean; bays: boolean; notes: string[] }
+/** the big car choices: smart fits the calendar, careless picks the worst fit it can */
+function pickSpec(s: State, b: Bot) {
+  if (!team.specOpen(s) || b.profile === 'plain' || b.profile === 'hoarder') return
+  const kinds = s.calendar.map(id => trackById(id).kind as TrackKind)
+  for (const sl of SPEC_SLOTS) {
+    const score = (o: typeof sl.opts[number]) => kinds.reduce((t, k) => t + (o.pace[k] ?? 0), 0) / Math.max(1, kinds.length) + (o.rel ?? 0) * 900 + (o.adjust ?? 0) * 60 - (o.crash ?? 0) * 60
+    const open = sl.opts.filter(o => team.optOpen(s, o))
+    const pick = b.profile === 'smart' ? open.sort((x, y) => score(y) - score(x))[0] : open.filter(o => o.id !== 'basic').sort((x, y) => score(x) - score(y))[0]
+    if (pick && team.specOpt(s, sl.id).id !== pick.id) team.setSpec(s, sl.id, pick.id)
+  }
+}
+/** the race plan: smart reads the circuit, the car and the driver; careless does the opposite and pushes */
+function plan(s: State, b: Bot) {
+  const tr = team.nextTrack(s); if (!tr) return
+  for (let c = 0; c < s.cars.length; c++) {
+    const best = bestStops(tr, 1 + team.specSum(s, 'tyres')), d = team.driverOf(s, c)?.drv
+    if (b.profile === 'careless') { s.strategy.stops[c] = (3 - best) as 1 | 2; s.strategy.push[c] = true }
+    else if (b.profile === 'smart') { s.strategy.stops[c] = best; s.strategy.push[c] = team.carReliability(s, c) >= 0.9 && (d?.crash ?? 0.08) <= 0.07 }
+  }
+}
 function manage(s: State, b: Bot) {
   const m = team.tier(s).money
+  pickSpec(s, b); plan(s, b)
   for (const o of [...s.offers]) team.signSponsor(s, o.id)
   s.autoFit = true
   if (!b.start && tryLayout(s, START, 7000)) b.start = true
@@ -116,12 +140,13 @@ function manage(s: State, b: Bot) {
   for (let c = 0; c < s.cars.length; c++) {
     const cur = team.driverOf(s, c)?.drv?.skill ?? 0
     const best = [...s.driverMarket].sort((x, y) => y.drv!.skill - x.drv!.skill)[0]
-    if (best && best.drv!.skill > cur + 45 && s.money > best.drv!.fee * 8 + 20000 * m) team.hireDriver(s, best.id, c)
+    if (b.profile !== 'hoarder' && best && best.drv!.skill > cur + 45 && s.money > best.drv!.fee * 8 + 20000 * m) team.hireDriver(s, best.id, c)
     else if (!cur) { const cheap = [...s.driverMarket].filter(d => d.drv!.fee * 6 < s.money).sort((x, y) => y.drv!.skill - x.drv!.skill)[0]; if (cheap) team.hireDriver(s, cheap.id, c) }
   }
   {
     const open = s.projects.filter(p => p.state !== 'done')
-    if (open.filter(p => p.state === 'design').length < 1 && open.length < 4) {
+    const rich = s.money > team.projectCost(s, 'L') * 12
+    if (b.profile !== 'hoarder' && open.filter(p => p.state === 'design').length < (rich ? 2 : 1) && open.length < (rich ? 5 : 4)) {
       const areas = (['chassis', 'aero', 'power'] as const).filter(a => team.areaOpen(s, a))
       const a = areas.sort((x, y) => team.bestLevel(s, x) - team.bestLevel(s, y))[0]
       const size = s.money > team.projectCost(s, 'L') * 6 && team.sizeOpen(s, 'L') ? 'L' : s.money > team.projectCost(s, 'M') * 4 && team.sizeOpen(s, 'M') ? 'M' : 'S'
@@ -130,9 +155,9 @@ function manage(s: State, b: Bot) {
   }
 }
 
-export function playSeasons(seed: number, seasons: number, until?: (s: State) => boolean): { s: State; lines: string[] } {
+export function playSeasons(seed: number, seasons: number, until?: (s: State) => boolean, profile: Profile = 'smart'): { s: State; lines: string[] } {
   const s = team.newGame('career', seed)
-  const b: Bot = { unit2: false, stand2: false, start: false, rest: false, tools: false, shop: false, unit: false, works: false, bays: false, notes: [] }
+  const b: Bot = { profile, unit2: false, stand2: false, start: false, rest: false, tools: false, shop: false, unit: false, works: false, bays: false, notes: [] }
   const lines: string[] = []
   let guard = 0, lastDay = -1
   while (s.season <= seasons && guard++ < 4e7 && s.over !== 'bankrupt') {
@@ -164,5 +189,9 @@ describe('career balance', () => {
     console.log('week', JSON.stringify(s.finLast), 'skills', s.agents.filter(a => a.kind === 'staff').map(a => a.role[0] + a.skill).join(' '))
     expect(s.over).not.toBe('bankrupt')
     expect(s.promoted).toBeGreaterThanOrEqual(2)
+  }, 300000)
+  it('a team that sits on its money and never develops stays stuck', () => {
+    const { s } = playSeasons(11, 9, undefined, 'hoarder')
+    expect(s.tier).toBeLessThanOrEqual(2)
   }, 300000)
 })
