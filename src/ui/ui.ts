@@ -496,7 +496,7 @@ export class UI {
     const veh = team.tier(s).kart ? 'Kart' : 'Car'
     const seats = s.cars.map((car, c) => { const d = team.driverOf(s, c); return `<div class="box"><div class="arow"><b>${veh} ${c + 1}</b><span>${d ? esc(d.name) : '<span class="warn">Seat empty</span>'}</span></div>${d?.drv ? `<small>${Math.round(d.drv.skill)} ms pace · ${fmtMoney(d.drv.fee)} a race · crash risk ${Math.round(d.drv.crash * 100)}%</small>` : ''}</div>` }).join('')
     return `<h3>Drivers</h3><!--body--><p class="muted">Pace is lap time the driver finds on their own. Paid per race.</p>${seats}
-      <h4>Driver market</h4>${s.driverMarket.map(d => `<div class="box"><div class="arow"><b>${esc(d.name)}</b><span>${Math.round(d.drv!.skill)} ms pace · age ${d.drv!.age}</span></div><small>${fmtMoney(d.drv!.fee)} a race · ${fmtMoney(d.drv!.fee * 2)} to sign · crash risk ${Math.round(d.drv!.crash * 100)}% · qualifying ${d.drv!.quali >= 0 ? '+' : ''}${d.drv!.quali}</small>
+      <h4>Driver market</h4>${s.driverMarket.map(d => `<div class="box"><div class="arow"><b>${esc(d.name)}${team.isStar(s, d.drv!.skill) ? ' <span class="tag">⭐ Star</span>' : ''}</b><span>${Math.round(d.drv!.skill)} ms pace · age ${d.drv!.age}</span></div><small>${fmtMoney(d.drv!.fee)} a race · ${fmtMoney(d.drv!.fee * 2)} to sign · crash risk ${Math.round(d.drv!.crash * 100)}% · qualifying ${d.drv!.quali >= 0 ? '+' : ''}${d.drv!.quali}</small>
       <div class="tools">${s.cars.map((_, c) => btn(`driver:${d.id}:${c}`, `Sign for ${veh.toLowerCase()} ${c + 1}`, 'small on', s.money < d.drv!.fee * 2)).join('')}</div></div>`).join('')}`
   }
 

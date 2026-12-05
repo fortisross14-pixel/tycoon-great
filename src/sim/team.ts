@@ -91,10 +91,27 @@ export function makeAgent(s: State, role: RoleId, skill: number): Agent {
     idleMin: 0, workMin: 0, walkMin: 0, hired: day(s), fail: 0, pv: -1, think: 0, low: 0,
   }
 }
+/** driver pace in each series: the weakest on the market, and how much better the best is */
+const DRV_BASE = [0, 0, 30, 60, 130, 200], DRV_SPREAD = [0, 90, 110, 130, 230, 380]
+/** star drivers cost far more than the rest, and the gap is widest at the top */
+const DRV_STAR = [0, 0.6, 1, 1.6, 2.8, 4.5]
+export function driverPrice(s: State, skill: number, t = s.tier): number {
+  const q = clamp((skill - DRV_BASE[t]) / DRV_SPREAD[t], 0, 1.2)
+  return Math.max(100, Math.round(skill * TIERS[t - 1].money * 14 / 100 * (0.6 + DRV_STAR[t] * q * q * q)) * 100)
+}
+/** one of the very best on the market: from Club Formula up, the kind you need for a title */
+export const isStar = (s: State, skill: number) => s.tier >= 3 && (skill - DRV_BASE[s.tier]) / DRV_SPREAD[s.tier] >= 0.85
+/** about what a season one series up costs: entry, travel, the cheapest engine, and the drivers' new contracts */
+export function seasonCostUp(s: State): number {
+  const up = TIERS[s.tier]; if (!up) return 0
+  const rounds = scen(s).roundsByTier?.[s.tier] ?? scen(s).rounds
+  const drivers = s.cars.reduce((t, c) => { const d = s.agents.find(a => a.id === c.driver)?.drv; return t + (d ? driverPrice(s, d.skill, s.tier + 1) : 0) }, 0)
+  return up.entry * s.cars.length + (up.travel + up.engine[0].fee + drivers) * rounds
+}
 function makeDriver(s: State, t: number, q: number): Agent {
   const a = makeAgent(s, 'driver', 3)
-  const skill = Math.round([0, 0, 30, 60, 150, 260][t] + q * [0, 90, 110, 130, 170, 220][t])
-  a.drv = { skill, quali: Math.round(rr(s, -80, 220)), crash: +(rr(s, 0.04, 0.11)).toFixed(3), fee: Math.round(skill * tier(s).money * 14 / 100) * 100, appeal: ri(s, 1, 5), prep: 0, fitness: ri(s, 30, 60), age: ri(s, 18, 36) }
+  const skill = Math.round(DRV_BASE[t] + q * DRV_SPREAD[t])
+  a.drv = { skill, quali: Math.round(rr(s, -80, 220)), crash: +(rr(s, 0.04, 0.11)).toFixed(3), fee: driverPrice(s, skill), appeal: ri(s, 1, 5), prep: 0, fitness: ri(s, 30, 60), age: ri(s, 18, 36) }
   a.skill = clamp(Math.round(1 + q * 4), 1, 5)
   a.wage = 0
   return a
@@ -106,7 +123,8 @@ export function refreshApplicants(s: State) {
   for (const [role, n] of quota) while (s.applicants.filter(a => a.role === role).length < n) s.applicants.push(makeAgent(s, role, clamp(ri(s, 1, top), 1, 5)))
 }
 export function refreshDrivers(s: State) {
-  s.driverMarket = [0, 1, 2].map(() => makeDriver(s, s.tier, rnd(s)))
+  // from Club Formula up there is always one star on the market, at a star's price
+  s.driverMarket = [0, 1, 2].map(i => makeDriver(s, s.tier, i === 0 && s.tier >= 3 ? rr(s, 0.88, 1) : rnd(s) * 0.85))
 }
 export function hire(s: State, id: number): string | null {
   const i = s.applicants.findIndex(a => a.id === id)
@@ -717,12 +735,11 @@ function endSeason(s: State) {
   // the sandbox: moving up is a choice, and it costs the next series' entry fee
   s.seasonEnded = true
   const up = TIERS[s.tier], n = s.cars.length
-  const upRounds = sc.roundsByTier?.[s.tier] ?? sc.rounds
-  const upCost = up ? up.entry * n + (up.travel + up.engine[0].fee) * upRounds : 0
+  const upCost = seasonCostUp(s)
   const ready = up ? s.money >= upCost : false
   const stay = { label: `Stay in ${t.name}`, note: `Entry ${fmtMoney(t.entry * n)}. Rivals keep some of what they learned.`, act: 'promo:0' }
   if (!up || pos > 3) s.event = { id: 'promo', title: `Season ${s.season} complete: P${pos}`, text: up ? `P${pos} of 9 in the ${t.name}. Finish in the top three and the ${up.name} will offer you a place.` : `P${pos} of 9 at the very top of the sport.`, options: [{ ...stay, label: 'On to next season' }] }
-  else s.event = { id: 'promo', title: `P${pos}: the ${up.name} wants you`, text: `You finished in the top three, so there is a place for you one series up. The racing is faster, the bills are bigger and so are the prizes. Entry is ${fmtMoney(up.entry)} a car, and a season of travel and engines costs about ${fmtMoney(upCost - up.entry * n)} more.${s.money < up.entry * n ? ' You cannot afford it yet.' : ready ? '' : ' You can pay the entry, but money will be tight: think about staying a season.'}`,
+  else s.event = { id: 'promo', title: `P${pos}: the ${up.name} wants you`, text: `You finished in the top three, so there is a place for you one series up. The racing is faster, the bills are bigger and so are the prizes. Entry is ${fmtMoney(up.entry)} a car, and a season of travel, engines and driver contracts costs about ${fmtMoney(upCost - up.entry * n)} more.${s.money < up.entry * n ? ' You cannot afford it yet.' : ready ? '' : ' You can pay the entry, but money will be tight: think about staying a season.'}`,
     options: s.money < up.entry * n ? [stay] : [{ label: `Move up to ${up.name}`, note: `Entry ${fmtMoney(up.entry * n)}. A much quicker field.${ready ? '' : ' Tight on money.'}`, act: 'promo:1' }, stay] }
 }
 function nextSeason(s: State, promote: boolean) {
@@ -732,7 +749,7 @@ function nextSeason(s: State, promote: boolean) {
   if (promote && s.tier < TIERS.length) { s.tier++; s.promoted = s.tier; promoted = true; s.engine = 0; s.promotedAt = s.season + 1; log(s, `Promoted to ${tier(s).name}!`, 'good') }
   const carry: Record<string, number> = {}
   // rivals keep part of what they built; at the top they are big teams with long memories
-  const keep = !sandbox(s) ? 0.3 : [0.25, 0.25, 0.3, 0.4, 0.78][s.tier - 1]
+  const keep = !sandbox(s) ? 0.3 : [0.25, 0.25, 0.3, 0.4, 0.65][s.tier - 1]
   if (!promoted) s.rivals.forEach((r, i) => { const t0 = tier(s); carry[r.id] = Math.round(Math.max(0, r.base + r.gained - lerp(t0.field[0], t0.field[1], RIVALS[i].rank / 8)) * (sandbox(s) ? keep : 0) + (sandbox(s) ? 0 : r.gained * keep)) })
   const nt = tier(s)
   const prev = { aero: bestLevel(s, 'aero'), chassis: bestLevel(s, 'chassis'), power: bestLevel(s, 'power'), systems: bestLevel(s, 'systems') }
@@ -753,6 +770,14 @@ function nextSeason(s: State, promote: boolean) {
   s.season++; s.round = 0; s.points = 0; s.winsSeason = 0; s.capSpent = 0; s.finSeason = emptyFin()
   s.seasonStart = day(s)
   initRivals(s, carry); newCalendar(s, roundsOf(s)); refreshDrivers(s); refreshApplicants(s)
+  // new season, new contracts: drivers are paid what their pace is worth in this series
+  for (const car of s.cars) {
+    const d = s.agents.find(a => a.id === car.driver)?.drv
+    if (!d) continue
+    const fee = driverPrice(s, d.skill)
+    if (Math.abs(fee - d.fee) > d.fee * 0.05) log(s, `${s.agents.find(a => a.id === car.driver)!.name}'s new contract: ${fmtMoney(fee)} a race (was ${fmtMoney(d.fee)}).`, fee > d.fee ? 'bad' : 'info')
+    d.fee = fee
+  }
   launchProjects(s, prev)
   if (s.season > sc.seasons && !s.over) { s.over = 'done'; log(s, 'The scenario has run its course. You can keep playing.', 'info') }
   const mix: Record<string, number> = {}

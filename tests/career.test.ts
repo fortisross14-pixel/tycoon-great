@@ -141,6 +141,7 @@ function manage(s: State, b: Bot) {
     const cur = team.driverOf(s, c)?.drv?.skill ?? 0
     const best = [...s.driverMarket].sort((x, y) => y.drv!.skill - x.drv!.skill)[0]
     if (b.profile !== 'hoarder' && best && best.drv!.skill > cur + 45 && s.money > best.drv!.fee * 8 + 20000 * m) team.hireDriver(s, best.id, c)
+    else if (cur && s.money < (team.driverOf(s, c)?.drv?.fee ?? 0) * 8) { const cheap = [...s.driverMarket].sort((x, y) => x.drv!.fee - y.drv!.fee)[0]; if (cheap && cheap.drv!.fee * 2 < s.money && cheap.drv!.fee < team.driverOf(s, c)!.drv!.fee / 2) team.hireDriver(s, cheap.id, c) }
     else if (!cur) { const cheap = [...s.driverMarket].filter(d => d.drv!.fee * 6 < s.money).sort((x, y) => y.drv!.skill - x.drv!.skill)[0]; if (cheap) team.hireDriver(s, cheap.id, c) }
   }
   {
@@ -168,8 +169,8 @@ export function playSeasons(seed: number, seasons: number, until?: (s: State) =>
     if (s.event) {
       if (s.event.id === 'season') lines.push(`  -> end S${s.season - 1}: ${s.event.title} | money $${Math.round(s.money / 1000)}k tier ${s.tier} staff ${s.agents.length} fans ${s.fans}`)
       if (s.event.id === 'promo') lines.push(`  -> ${s.event.title} | $${Math.round(s.money / 1000)}k unlocks ${s.unlocks.join(',')}`)
-      const nt = TIERS[s.tier], rounds = team.scen(s).roundsByTier?.[s.tier] ?? 6
-      const afford = nt && s.money > nt.entry * s.cars.length + (nt.travel + nt.engine[0].fee) * rounds
+      const nt = TIERS[s.tier]
+      const afford = nt && s.money > team.seasonCostUp(s)
       const up = afford ? s.event.options.findIndex(o => o.act === 'promo:1') : -1
       team.resolveEvent(s, up >= 0 ? up : s.event.options.length - 1)
     }

@@ -284,7 +284,7 @@ export const TIERS: TierDef[] = [
     engine: [{ name: 'Crate engine', level: -60, rel: 0.0, fee: 4000 }, { name: 'Tuned customer unit', level: 60, rel: 0.01, fee: 11000 }, { name: 'Works-spec lease', level: 170, rel: 0.02, fee: 24000 }] },
   { id: 4, name: 'Continental GP2', short: 'GP2', cars: 2, entry: 60000, money: 2.6, prizePerPoint: 5200, appearance: 40000, titlePrize: 450000, field: [1500, 650], dev: [138, 55], travel: 18000,
     engine: [{ name: 'Customer unit', level: 80, rel: 0.0, fee: 14000 }, { name: 'Year-old works unit', level: 230, rel: 0.01, fee: 34000 }, { name: 'Works partnership', level: 380, rel: 0.02, fee: 70000 }] },
-  { id: 5, name: 'Formula Apex World Championship', short: 'APEX', cars: 2, entry: 200000, money: 7, prizePerPoint: 16000, appearance: 130000, titlePrize: 2400000, field: [3100, 1850], dev: [250, 95], travel: 60000,
+  { id: 5, name: 'Formula Apex World Championship', short: 'APEX', cars: 2, entry: 200000, money: 7, prizePerPoint: 10000, appearance: 90000, titlePrize: 1500000, field: [3100, 1850], dev: [285, 110], travel: 60000,
     engine: [{ name: 'Customer power unit', level: 300, rel: 0.0, fee: 60000 }, { name: 'Works-spec power unit', level: 520, rel: 0.01, fee: 130000 }, { name: 'Exclusive works deal', level: 720, rel: 0.02, fee: 260000 }] },
 ]
 
