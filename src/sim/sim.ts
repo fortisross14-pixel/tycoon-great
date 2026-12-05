@@ -139,7 +139,7 @@ function mechanicJob(s: State, a: Agent): Act[] | null {
     if (!car.built || !car.home || !bay || bay.user || (car.serviced && car.damage <= 0)) continue
     bay.user = a.id
     const jig = Object.values(s.items).some(i => i.def === 'jig')
-    return [{ t: 'go', item: bay.id }, { t: 'work', item: bay.id, mins: (car.serviced ? 0 : team.tier(s).kart ? 90 : 180) + car.damage * (jig ? 30 : 60), what: 'service' }]
+    return [{ t: 'go', item: bay.id }, { t: 'work', item: bay.id, mins: (car.serviced ? 0 : team.tier(s).kart ? 90 : 180) + car.damage * (jig ? 30 : 60) * (team.tier(s).kart ? 0.5 : 1), what: 'service' }]
   }
   // 3. build and test kart parts
   const st = stepJob(s, a)

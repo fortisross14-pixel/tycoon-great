@@ -450,7 +450,7 @@ export function outsource(s: State, id: number): string | null {
   const cost = supplierCost(s) * wis.length
   if (s.money < cost) return 'Not enough money'
   spendDev(s, cost)
-  for (const wi of wis) { wi.state = 'done'; wi.q = Math.round(wi.qMax * 0.2); wi.step = 99 }
+  for (const wi of wis) { wi.state = 'done'; wi.q = Math.round(wi.qMax * 0.3); wi.step = 99 }
   autoAssign(s)
   log(s, `A supplier delivered ${wis.length} part${wis.length > 1 ? 's' : ''} for ${p.name}. Middling quality, but it is on the shelf.`, 'info')
   return null
@@ -526,7 +526,7 @@ function genOffer(s: State, boost: number, force?: SponsorDeal['slot']): Sponsor
   const taken = new Set([...s.offers, ...s.sponsors].map(x => x.name))
   const free = SPONSORS.filter(x => !taken.has(x.name))
   const sp = pick(s, free.length ? free : SPONSORS)
-  const perRace = Math.round(base * tier(s).money * (0.55 + Math.sqrt(s.fans) / 90) * boost * rr(s, 0.8, 1.2) / 500) * 500
+  const perRace = Math.round(base * tier(s).money * (0.55 + Math.min(1.1, Math.sqrt(s.fans) / 110)) * boost * rr(s, 0.8, 1.2) / 500) * 500
   const wants: SponsorDeal['want'][] = [{ kind: 'none' }, { kind: 'points', n: ri(s, 1, 6) }, { kind: 'top', n: ri(s, 3, 8) }, { kind: 'tour', n: ri(s, 2, 4) }]
   let want = pick(s, wants)
   if (sandbox(s)) want = slot === 'supplier' ? { kind: 'none' } : slot === 'partner' ? { kind: 'top', n: ri(s, 5, 8) } : { kind: 'top', n: ri(s, 3, 5) }
@@ -636,6 +636,7 @@ export function finishRace(s: State) {
     }
     if (r.damaged) car.damage += Math.round(rr(s, 2, 6))
     if (r.status === 'crash') car.damage += Math.round(rr(s, 5, 10))
+    car.damage = Math.min(car.damage, 12)   // past this it is a rebuild, not a repair: the crash already took a part
     if (r.status === 'crash') {
       const areas = AREAS.filter(a => car.fits[a.id].length)
       if (areas.length) { const a = pick(s, areas); const f = car.fits[a.id].pop()!; car.lost.push({ area: a.id, proj: f.proj }); log(s, `Car ${c + 1} crashed and wrecked its newest ${a.name.toLowerCase()} part.`, 'bad') }
@@ -695,10 +696,13 @@ function endSeason(s: State) {
   // the sandbox: moving up is a choice, and it costs the next series' entry fee
   s.seasonEnded = true
   const up = TIERS[s.tier], n = s.cars.length
+  const upRounds = sc.roundsByTier?.[s.tier] ?? sc.rounds
+  const upCost = up ? up.entry * n + (up.travel + up.engine[0].fee) * upRounds : 0
+  const ready = up ? s.money >= upCost : false
   const stay = { label: `Stay in ${t.name}`, note: `Entry ${fmtMoney(t.entry * n)}. Rivals keep some of what they learned.`, act: 'promo:0' }
   if (!up || pos > 3) s.event = { id: 'promo', title: `Season ${s.season} complete: P${pos}`, text: up ? `P${pos} of 9 in the ${t.name}. Finish in the top three and the ${up.name} will offer you a place.` : `P${pos} of 9 at the very top of the sport.`, options: [{ ...stay, label: 'On to next season' }] }
-  else s.event = { id: 'promo', title: `P${pos}: the ${up.name} wants you`, text: `You finished in the top three, so there is a place for you one series up. The racing is faster, the bills are bigger and so are the prizes. Entry is ${fmtMoney(up.entry)} a car.${s.money < up.entry * n ? ' You cannot afford it yet.' : ''}`,
-    options: s.money < up.entry * n ? [stay] : [{ label: `Move up to ${up.name}`, note: `Entry ${fmtMoney(up.entry * n)}. A much quicker field.`, act: 'promo:1' }, stay] }
+  else s.event = { id: 'promo', title: `P${pos}: the ${up.name} wants you`, text: `You finished in the top three, so there is a place for you one series up. The racing is faster, the bills are bigger and so are the prizes. Entry is ${fmtMoney(up.entry)} a car, and a season of travel and engines costs about ${fmtMoney(upCost - up.entry * n)} more.${s.money < up.entry * n ? ' You cannot afford it yet.' : ready ? '' : ' You can pay the entry, but money will be tight: think about staying a season.'}`,
+    options: s.money < up.entry * n ? [stay] : [{ label: `Move up to ${up.name}`, note: `Entry ${fmtMoney(up.entry * n)}. A much quicker field.${ready ? '' : ' Tight on money.'}`, act: 'promo:1' }, stay] }
 }
 function nextSeason(s: State, promote: boolean) {
   const pos = s.lastPos, sc = scen(s)
@@ -706,12 +710,14 @@ function nextSeason(s: State, promote: boolean) {
   let promoted = false
   if (promote && s.tier < TIERS.length) { s.tier++; s.promoted = s.tier; promoted = true; s.engine = 0; s.promotedAt = s.season + 1; log(s, `Promoted to ${tier(s).name}!`, 'good') }
   const carry: Record<string, number> = {}
-  if (!promoted) for (const r of s.rivals) carry[r.id] = Math.round(r.gained * 0.3)
+  // rivals keep part of what they built; at the top they are big teams with long memories
+  const keep = !sandbox(s) ? 0.3 : [0.25, 0.25, 0.3, 0.4, 0.78][s.tier - 1]
+  if (!promoted) s.rivals.forEach((r, i) => { const t0 = tier(s); carry[r.id] = Math.round(Math.max(0, r.base + r.gained - lerp(t0.field[0], t0.field[1], RIVALS[i].rank / 8)) * (sandbox(s) ? keep : 0) + (sandbox(s) ? 0 : r.gained * keep)) })
   const nt = tier(s)
   const prev = { aero: bestLevel(s, 'aero'), chassis: bestLevel(s, 'chassis'), power: bestLevel(s, 'power'), systems: bestLevel(s, 'systems') }
   for (const car of s.cars) {
     for (const a of AREAS) {
-      let v = Math.round((car.base[a.id] + car.fits[a.id].reduce((x, f) => x + f.gain, 0)) * (sandbox(s) && !promoted ? 0.7 : 0.5))
+      let v = Math.round((car.base[a.id] + car.fits[a.id].reduce((x, f) => x + f.gain, 0)) * (sandbox(s) && !promoted ? 0.6 : 0.5))
       if (promoted && (a.id === 'aero' || a.id === 'chassis')) v = Math.max(v, Math.round(nt.field[1] * 0.3))
       car.base[a.id] = v; car.fits[a.id] = []
     }
