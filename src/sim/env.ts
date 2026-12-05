@@ -125,6 +125,17 @@ export function focus(s: State, roomId: number): number {
   const nf = quiet ? clamp(1 - (r.noise - 50) / 40, 0.35, 1) : clamp(1 - (r.noise - 85) / 60, 0.8, 1)
   return nf * (0.85 + r.comfort * 0.003)
 }
+/** how good a room is to work in, 0..1: comfort, elbow room, quiet */
+export function roomQuality(s: State, roomId: number): number {
+  const r = s.rooms[roomId]
+  if (!r) return 0.4
+  let st = 0
+  for (const it of Object.values(s.items)) if (it.room === roomId && ITEM[it.def].station) st++
+  const space = clamp((r.tiles / Math.max(1, st) - 5) / 9, 0, 1)
+  const cf = clamp((r.comfort - 40) / 45, 0, 1)
+  const quiet = ROOM[r.type].quiet ? clamp(1 - (r.noise - 50) / 25, 0, 1) : clamp(1 - (r.noise - 82) / 25, 0, 1)
+  return clamp(0.1 + 0.4 * cf + 0.25 * space + 0.25 * quiet, 0, 1)
+}
 /** quality points lost to dust in a room that needs clean air */
 export function dustLoss(s: State, roomId: number): number {
   const r = s.rooms[roomId]

@@ -25,7 +25,7 @@ export const ROOMS: RoomType[] = [
   { id: 'model', name: 'Model Shop', color: '#d9b98a', group: 'Design', cost: 32, blurb: 'Technicians build scale models for the wind tunnel.' },
   { id: 'tunnel', name: 'Wind Tunnel Hall', color: '#9ad0d6', group: 'Design', cost: 46, blurb: 'Proves aero designs before you spend on parts. Very loud while running.' },
   { id: 'clean', name: 'Clean Room', color: '#eef3f6', group: 'Build', cost: 64, clean: 12, blurb: 'Carbon lay-up. Dust ruins parts: filter it and keep it away from the machines.' },
-  { id: 'machine', name: 'Machine Shop', color: '#c9a37a', group: 'Build', cost: 36, blurb: 'CNC machines, autoclaves and finishing. Noisy and dusty.' },
+  { id: 'machine', name: 'Workshop', color: '#c9a37a', group: 'Build', cost: 36, blurb: 'Where upgrade parts are made. Noisy and dusty.' },
   { id: 'engine', name: 'Powertrain Shop', color: '#c98f7a', group: 'Build', cost: 46, clean: 28, tech: 'powertrain', blurb: 'Engine and electronics assembly. Wants fairly clean air.' },
   { id: 'test', name: 'Test Cell', color: '#b98a8a', group: 'Build', cost: 56, blurb: 'Dynos and rigs. The loudest room you will ever build.' },
   { id: 'qc', name: 'Inspection Lab', color: '#b7d9c4', group: 'Build', cost: 50, clean: 28, blurb: 'Checks finished parts so a faulty one never reaches the car.' },
@@ -76,7 +76,7 @@ export const ROLE: Record<string, RoleDef> = Object.fromEntries(ROLES.map(r => [
 /* --- items ---------------------------------------------------- */
 export type StationKind =
   | 'cad' | 'data' | 'model' | 'tunnel' | 'layup' | 'cure' | 'cnc' | 'trim' | 'engb' | 'elec' | 'dyno' | 'rig' | 'qc'
-  | 'bay' | 'pit' | 'mat' | 'parts' | 'sim' | 'gym' | 'rest' | 'wc' | 'recdesk' | 'till' | 'bar' | 'comm' | 'kbench' | 'train' | 'kbuild'
+  | 'bay' | 'pit' | 'mat' | 'parts' | 'sim' | 'gym' | 'rest' | 'wc' | 'recdesk' | 'till' | 'bar' | 'comm' | 'kbench' | 'train' | 'kbuild' | 'kassy'
 
 export interface ItemDef {
   id: string; name: string
@@ -122,9 +122,9 @@ export const ITEMS: ItemDef[] = [
   I('autoclave', 'Autoclave', ['machine'], 2, 2, 38000, { station: 'cure', tier: 1, cap: 2, noise: 62, upkeep: 60 }, 'Cures two carbon parts at a time, unattended.'),
   I('autoclave_l', 'Large Autoclave', ['machine'], 2, 3, 95000, { station: 'cure', tier: 2, cap: 4, noise: 64, upkeep: 110, tech: 'autoclave_l' }, 'Cures four parts at a time, and faster.'),
   // machine shop
-  I('workbench', 'Workbench', ['bay', 'machine'], 2, 1, 700, { station: 'kbuild', tier: 0, noise: 66 }, 'A mechanic builds kart parts here with hand tools.'),
-  I('lathe', 'Lathe & Welder', ['bay', 'machine'], 2, 1, 7500, { station: 'kbuild', tier: 1, noise: 76, dust: 40 }, 'Proper fabrication: kart parts are built faster and better.'),
-  I('fabcell', 'Fabrication Cell', ['machine'], 2, 2, 24000, { station: 'kbuild', tier: 2, noise: 78, dust: 40, upkeep: 30 }, 'The best kart parts money can make.'),
+  I('workbench', 'Assembly Bench', ['bay'], 2, 1, 700, { station: 'kassy', tier: 0, noise: 66 }, 'A mechanic puts a whole kart together here.'),
+  I('lathe', 'Parts Lathe', ['machine'], 2, 1, 3500, { station: 'kbuild', tier: 1, noise: 76, dust: 40 }, 'A mechanic makes upgrade parts here.'),
+  I('fabcell', 'Fabrication Cell', ['machine'], 2, 2, 24000, { station: 'kbuild', tier: 2, noise: 78, dust: 40, upkeep: 30 }, 'Faster work and more quality points than a lathe.'),
   I('testbench', 'Test Bench', ['machine', 'bay'], 2, 1, 4200, { station: 'kbench', tier: 1, noise: 70 }, 'A mechanic proves kart designs here before parts are made.'),
   I('cnc', 'CNC Mill', ['machine'], 2, 2, 42000, { station: 'cnc', tier: 1, noise: 80, dust: 55, upkeep: 50 }, 'A machinist cuts metal parts. Loud and dusty.'),
   I('cnc5', '5-Axis CNC', ['machine'], 2, 3, 130000, { station: 'cnc', tier: 2, noise: 78, dust: 45, upkeep: 110, tech: 'cnc5' }, 'Faster and more accurate.'),
@@ -227,13 +227,15 @@ export const AREAS: AreaDef[] = [
     kpart: [{ st: 'kbuild', role: 'mechanic', hrs: 3, label: 'Build' }],
     blurb: 'Gearbox, hydraulics, electronics. A little pace and a lot of reliability.', tech: 'systems' },
 ]
+/** a whole kart, put together on the assembly bench */
+export const KASSY: StepDef[] = [{ st: 'kassy', role: 'mechanic', hrs: 4, label: 'Assemble kart' }]
 /** karts are tested on one simple bench, whatever the part */
 export const KPROTO: StepDef[] = [{ st: 'kbench', role: 'mechanic', hrs: 2, label: 'Bench test' }]
 export const AREA: Record<string, AreaDef> = Object.fromEntries(AREAS.map(a => [a.id, a]))
 
 export interface SizeDef { id: 'S' | 'M' | 'L'; name: string; pts: number; gain: number; cost: number; bub: number; blurb: string }
 export const SIZES: SizeDef[] = [
-  { id: 'S', name: 'Tweak', pts: 55, gain: 70, cost: 6000, bub: 3, blurb: 'Quick and safe.' },
+  { id: 'S', name: 'Tweak', pts: 40, gain: 70, cost: 6000, bub: 3, blurb: 'Quick and safe.' },
   { id: 'M', name: 'Upgrade', pts: 130, gain: 160, cost: 16000, bub: 5, blurb: 'The bread and butter.' },
   { id: 'L', name: 'New concept', pts: 270, gain: 310, cost: 38000, bub: 8, blurb: 'Slow, dear, and can transform the car.' },
 ]
@@ -274,7 +276,7 @@ export interface TierDef {
   engine: { name: string; level: number; rel: number; fee: number }[]
 }
 export const TIERS: TierDef[] = [
-  { id: 1, name: 'County Kart Cup', short: 'KART', kart: true, cars: 1, entry: 1500, money: 0.3, prizePerPoint: 380, appearance: 3200, titlePrize: 16000, field: [330, -120], dev: [24, 8], travel: 700,
+  { id: 1, name: 'County Kart Cup', short: 'KART', kart: true, cars: 1, entry: 1500, money: 0.3, prizePerPoint: 420, appearance: 4200, titlePrize: 16000, field: [330, -120], dev: [24, 8], travel: 700,
     engine: [{ name: 'Club engine', level: -40, rel: 0.0, fee: 500 }, { name: 'Tuned engine', level: 40, rel: 0.01, fee: 1600 }, { name: 'Blueprinted engine', level: 110, rel: 0.02, fee: 3600 }] },
   { id: 2, name: 'National Kart Championship', short: 'NAT', kart: true, cars: 2, entry: 6000, money: 0.55, prizePerPoint: 800, appearance: 7000, titlePrize: 45000, field: [640, 110], dev: [36, 14], travel: 2400,
     engine: [{ name: 'Sealed spec engine', level: -40, rel: 0.0, fee: 1500 }, { name: 'Tuner-built engine', level: 60, rel: 0.01, fee: 4500 }, { name: 'Factory race engine', level: 150, rel: 0.02, fee: 9500 }] },
@@ -303,6 +305,18 @@ export const RIVALS: RivalDef[] = [
 export const FIRST = ['Ana', 'Ben', 'Chidi', 'Dara', 'Elif', 'Finn', 'Gia', 'Hugo', 'Ines', 'Jun', 'Kofi', 'Lena', 'Mateo', 'Nia', 'Omar', 'Petra', 'Quinn', 'Rafa', 'Suki', 'Tomas', 'Uma', 'Viktor', 'Wren', 'Xavi', 'Yara', 'Zane', 'Mila', 'Noor', 'Idris', 'Tess', 'Arlo', 'Bea', 'Cato', 'Devi', 'Emre', 'Freya']
 export const LAST = ['Okafor', 'Lindqvist', 'Moreau', 'Tanaka', 'Castell', 'Brandt', 'Halloran', 'Petrov', 'Salgado', 'Nakamura', 'Ferrand', 'Oduya', 'Varga', 'Kessler', 'Marchetti', 'Rautio', 'Suleiman', 'Whitlock', 'Ibarra', 'Dvorak', 'Achterberg', 'Lucero', 'Hartmann', 'Sorensen', 'Bellamy', 'Quintero', 'Maalouf', 'Stavros', 'Yilmaz', 'Coelho', 'Novak', 'Aaltonen', 'Greaves', 'Hoshino', 'Vermeer', 'Zubiri']
 
+export type BuffId = 'design' | 'quality' | 'power' | 'money' | 'fans' | 'travel' | 'reliab'
+export const BUFF: Record<BuffId, { name: string; text: string }> = {
+  design: { name: 'Design know-how', text: 'more 💡 design points land' },
+  quality: { name: 'Precision tooling', text: 'more 🔧 quality points land' },
+  power: { name: 'Engine partner', text: 'extra straight-line pace' },
+  money: { name: 'Financial backing', text: 'bigger prize cheques' },
+  fans: { name: 'Brand reach', text: 'fans grow faster' },
+  travel: { name: 'Logistics', text: 'cheaper travel to races' },
+  reliab: { name: 'Reliability', text: 'fewer breakdowns' },
+}
+export const SECTOR_BUFF: Record<string, BuffId> = { Energy: 'power', Tools: 'quality', Software: 'design', Luxury: 'fans', Finance: 'money', Drinks: 'fans', Oils: 'reliab', Gaming: 'design', Travel: 'travel', Telecoms: 'fans', Apparel: 'fans', Security: 'reliab', Tailoring: 'money', Freight: 'travel', Insurance: 'money', Industry: 'quality', 'Motor trade': 'quality' }
+export const LOGOS = ['⚡', '🦅', '🔥', '⭐', '🐺', '🦈', '🚀', '👑', '🐝', '🌀', '🏔️', '♠️']
 export interface SponsorDef { name: string; sector: string; color: string }
 export const SPONSORS: SponsorDef[] = [
   { name: 'Voltaro Energy', sector: 'Energy', color: '#ffd23f' }, { name: 'Kestrel Tools', sector: 'Tools', color: '#ff5a36' },
@@ -404,7 +418,7 @@ const GIANT: Layout = {
 const ZERO: Record<AreaId, number> = { aero: 0, chassis: 0, power: 0, systems: 0 }
 
 export const SCENARIOS: ScenarioDef[] = [
-  { id: 'career', name: 'From Karts to the Top', icon: '🏁', tier: 1, rounds: 5, roundsByTier: [5, 6, 7, 8, 9], w: 48, d: 32, gateX: 24, money: 30000, fans: 60,
+  { id: 'career', name: 'From Karts to the Top', icon: '🏁', tier: 1, rounds: 6, roundsByTier: [6, 6, 7, 8, 9], w: 48, d: 32, gateX: 24, money: 36000, fans: 60,
     car: { aero: 0, chassis: 0, power: 0, systems: 0 }, engine: 0, techs: [], staffSkill: 2,
     staff: {}, layout: null, seasons: 99, promotion: true, fromScratch: true,
     lands: [
@@ -414,7 +428,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { name: 'Technology campus', w: 46, d: 29, cost: 1400000, tier: 4, blurb: 'Wind tunnel, simulator hall, visitor centre. Everything a world champion needs.' },
     ],
     intro: 'An empty lot, a little money and an idea. The world championship is five ladders up.',
-    brief: 'Build a garage and an office, hire an engineer to design a kart and a mechanic to build it, find a driver and enter the county cup. Finish a season in the top two to move up a series.',
+    brief: 'Build a garage and an office, hire an engineer to design a kart and a mechanic to build it, find a driver and enter the county cup. Everything else unlocks as you go.',
     goals: [
       { medal: 'bronze', title: 'Out of the county', text: 'Win promotion to the National Kart Championship', obj: { kind: 'promoted', tier: 2 } },
       { medal: 'silver', title: 'Real racing cars', text: 'Win promotion to GP2', obj: { kind: 'promoted', tier: 4 } },
@@ -502,6 +516,37 @@ export const SCENARIOS: ScenarioDef[] = [
     ] },
 ]
 export const SCENARIO: Record<string, ScenarioDef> = Object.fromEntries(SCENARIOS.map(s => [s.id, s]))
+
+/* --- progression: what unlocks what ------------------------------ */
+export interface MilestoneDef { id: string; title: string; how: string; rooms?: RoomTypeId[]; items?: string[]; feats?: string[]; gives: string }
+export const MILESTONES: MilestoneDef[] = [
+  { id: 'start', title: 'A plot and a plan', how: 'Found the team', rooms: ['bay', 'design'], items: ['kartstand', 'drawdesk', 'workbench'], gives: 'Race Bay and Design Office' },
+  { id: 'car1', title: 'First kart', how: 'Design and build your first kart', rooms: ['machine'], items: ['lathe', 'toolchest'], feats: ['drivers', 'season', 'develop'],
+    gives: 'Drivers · series entry · upgrades · Workshop with a Parts Lathe · Tool Chest' },
+  { id: 'race1', title: 'First race', how: 'Take part in a race', rooms: ['staff', 'wc'], items: ['coffee', 'tree', 'pine', 'bush', 'flag'], feats: ['sponsors', 'sizeM', 'engine'],
+    gives: 'Sponsors · bigger upgrades · engine deals · Canteen and Restroom' },
+  { id: 'points1', title: 'First points', how: 'Score a championship point', items: ['cad', 'whiteboard', 'plant', 'cooler', 'testbench', 'vending', 'sofa', 'bistro'], feats: ['cleaner'],
+    gives: 'CAD Desk · Test Bench · cleaners · comforts for your rooms' },
+  { id: 'podium1', title: 'First podium', how: 'Finish a race in the top three', rooms: ['locker'], items: ['lockers', 'sign', 'flowerbed', 'obench'], feats: ['car2', 'land', 'partner', 'sizeL'],
+    gives: 'A second kart · bigger premises · partner sponsors · big upgrades · Changing Room' },
+  { id: 'win1', title: 'First win', how: 'Win a race', rooms: ['training', 'raceeng'], items: ['pitrig', 'jig', 'fabcell'], feats: ['research', 'slot2', 'raceeng'],
+    gives: 'Research · Race Engineering · Training Room · Pit-Stop Rig · a second sponsor' },
+  { id: 'tier2', title: 'National licence', how: 'Move up to the National Kart Championship', rooms: ['commercial', 'gym'], items: ['cad2'], feats: ['owner', 'slot3', 'marketer', 'research'],
+    gives: 'Team-owner deals · a third sponsor · Commercial Office · Gym' },
+  { id: 'tier3', title: 'Racing cars', how: 'Move up to Club Formula', rooms: ['clean', 'stores', 'model', 'qc', 'sim', 'corridor'], items: ['carbay', 'extractor', 'partsrack', 'autoclave', 'autoclave_l', 'cnc', 'cnc5', 'trim'], feats: ['factory', 'stores'],
+    gives: 'The car factory: Clean Room, machines, Stores, Inspection, Simulator and the people to run them' },
+  { id: 'tier4', title: 'Continental', how: 'Move up to GP2', rooms: ['tunnel', 'test', 'engine', 'server', 'hall', 'reception', 'trophy', 'shop', 'lounge'], feats: ['host'],
+    gives: 'Wind Tunnel · Test Cell · Powertrain Shop · visitor rooms' },
+]
+export const MILESTONE: Record<string, MilestoneDef> = Object.fromEntries(MILESTONES.map(m => [m.id, m]))
+/** the milestone an item waits for, if it has one of its own */
+export const ITEM_NEED: Record<string, string> = Object.fromEntries(MILESTONES.flatMap(m => (m.items ?? []).map(i => [i, m.id])))
+export const ROOM_NEED: Record<string, string> = Object.fromEntries(MILESTONES.flatMap(m => (m.rooms ?? []).map(r => [r, m.id])))
+export const BUDGETS = [
+  { name: 'Shoestring', mult: 0.6, bonus: -0.1, blurb: 'Cheap, and fewer points land' },
+  { name: 'Standard', mult: 1, bonus: 0, blurb: 'The sensible middle' },
+  { name: 'Lavish', mult: 1.7, bonus: 0.1, blurb: 'Dear, and more points land' },
+]
 
 export const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 export const fmtMoney = (n: number): string => {

@@ -1,4 +1,4 @@
-import { AREA, ITEM, KPROTO, ROLE, ROOM, type MatId, type StationKind, type StepDef } from '../data'
+import { AREA, ITEM, KASSY, KPROTO, ROLE, ROOM, type MatId, type StationKind, type StepDef } from '../data'
 import { dustLoss, focus, recalcEnv, viewpoints } from './env'
 import { findPath, gateTile, itemCentre, useTiles } from './plan'
 import { clamp, day, dow, earn, fx, hour, idx, log, pay, rnd, rr, type Act, type Agent, type Item, type State, type WorkItem, type WorkKind } from './state'
@@ -14,7 +14,7 @@ export const WORK_START = 7, WORK_END = 19, CRUNCH_END = 22
 const WALK = 0.3            // tiles per game minute
 const TIER_SPEED = [0.7, 1, 1.45, 1.9]
 
-export const stepsOf = (wi: WorkItem): StepDef[] => wi.kind === 'proto' ? (wi.kart ? KPROTO : AREA[wi.area].proto) : wi.kart ? AREA[wi.area].kpart : AREA[wi.area].part
+export const stepsOf = (wi: WorkItem): StepDef[] => wi.kind === 'proto' ? (wi.kart ? KPROTO : AREA[wi.area].proto) : wi.assy ? KASSY : wi.kart ? AREA[wi.area].kpart : AREA[wi.area].part
 export const stationItems = (s: State, kind: StationKind): Item[] => Object.values(s.items).filter(i => ITEM[i.def].station === kind)
 export const staffed = (s: State, it: Item): boolean => it.user > 0 && it.run > 0
 export const isNight = (s: State): boolean => !s.agents.some(a => a.onsite)
@@ -302,7 +302,7 @@ function finishWork(s: State, a: Agent, c: Extract<Act, { t: 'work' }>) {
           const hands = steps.filter(x => x.role && x.st !== 'qc')
           const k = hands.indexOf(def), n = hands.length
           const rolls = Math.floor(wi.qMax / n) + (k < wi.qMax % n ? 1 : 0)
-          const chance = clamp(q / 100 + (boostOf(s, it) - 1) * 0.5, 0.08, 0.96)
+          const chance = clamp(q / 100 + (boostOf(s, it) - 1) * 0.5 + team.chanceBonus(s, s.projects.find(x => x.id === wi.proj), it.room, 'quality'), 0.08, 0.96)
           for (let i = 0; i < rolls; i++) { const hit = rnd(s) < chance; if (hit) wi.q++; fx(s, a, hit ? 'q' : 'miss') }
         }
         const lastMake = !steps.slice(wi.step + 1).some(x => x.st !== 'qc')

@@ -13,7 +13,10 @@ A low-poly tycoon about running a racing team's factory. You never drive the car
 - **A new car every winter.** Pick a concept for next season's circuits, design the chassis and aero package, build and fit them before round one, then upgrade race by race.
 - **People and repairs.** Canteen, changing room, training room (idle staff gain skill), gym and simulator for drivers; crashed cars are repaired in the bay.
 - **Four menus.** Car (develop, garage, research), Talent (engineers, mechanics, drivers), Employees, and Team (season, sponsors, money). Building tools sit on the left.
-- **Eight more scenarios** with bronze, silver and gold goals, from a lock-up under the railway arches to a world title.
+- **A progressive sandbox.** You create a team (name, logo, colour) and start with two rooms and one kart. First kart, first race, first points, first podium, first win and each new series unlock more rooms, tools, staff and deals.
+- **What makes a part good.** The people, their tools, the quality of the room, the budget you set, your sponsors, and a bit of luck.
+- **Three kinds of sponsor.** Plain sponsors (logo and money), a name partner (MyTeam-Brand), or a team owner (their name, colours and yearly budget, and their pressure).
+- **Moving up is a choice.** Finish in the top three, then pay the next series' entry fee. A second car is bought, not given.
 
 ## Play
 

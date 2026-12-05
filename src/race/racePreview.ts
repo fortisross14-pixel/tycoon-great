@@ -1,4 +1,4 @@
-// Standalone check page for the race module: race-preview.html?t=<track index>&seed=<n>
+// Standalone check page for the race module: race-preview.html?t=<track index>&seed=<n>&kart=1&logo=<emoji>
 // ?sheet=1 shows every circuit outline on one page.
 import { simulateRace } from './race'
 import { buildTrackGeom, drawTrackMap, openRaceScreen } from './raceScreen'
@@ -87,7 +87,9 @@ if (params.get('sheet')) {
     result,
     round: idx + 1,
     rounds: TRACKS.length,
-    seriesName: 'Formula Apex World Series',
+    seriesName: params.get('kart') ? 'Junior Kart Cup' : 'Formula Apex World Series',
+    kart: !!params.get('kart'),
+    logo: params.get('logo') ?? undefined,
     onDone: () => {
       app.textContent = 'onDone called - reload to run again.'
       app.style.padding = '24px'

@@ -1,4 +1,4 @@
-import type { AreaId, MatId, RoleId, RoomTypeId, StepDef } from '../data'
+import type { AreaId, BuffId, MatId, RoleId, RoomTypeId, StepDef } from '../data'
 import type { RaceResult, Entrant } from '../race/types'
 
 export interface Room {
@@ -34,6 +34,7 @@ export interface WorkItem {
   car: number               // target car, -1 = spare
   checked: boolean; flaw: boolean
   kart?: boolean            // made the simple kart way
+  assy?: boolean            // a whole kart, built on the assembly bench
   q: number; qMax: number   // quality points earned / possible
 }
 
@@ -53,6 +54,7 @@ export interface Project {
   day: number
   launch?: boolean          // part of this season's new car
   first?: boolean           // the very first kart: fitting it creates the car
+  budget?: number           // 0 shoestring, 1 standard, 2 lavish
   d: number; dMax: number; dRolled: number   // design points earned / possible / attempted
 }
 
@@ -117,6 +119,9 @@ export interface SponsorDeal {
   perRace: number; bonus: number; races: number
   want: { kind: 'points' | 'top'; n: number } | { kind: 'tour'; n: number } | { kind: 'none' }
   happy: number
+  buff?: BuffId             // what they bring besides money
+  short?: string            // the brand as it appears in a team name
+  yearly?: number           // owners: budget paid at the start of every season
 }
 
 export interface RivalState { id: string; base: number; dev: number; gained: number; points: number; d1: string; d2: string; s1: number; s2: number; rel: number; pit: number; wins: number }
@@ -189,6 +194,11 @@ export interface State {
   worldTitles?: number
   promotedAt?: number       // season that began with a promotion: a longer winter
   entered: boolean          // racing in a series
+  unlocks: string[]         // milestones reached
+  unlockQueue: string[]     // milestones still to announce
+  baseName: string; baseColor: string; logo: string   // the team as its founder made it
+  careerPts: number         // points scored in all seasons
+  nextTier?: number         // set while the promotion choice is open
   autoFit: boolean          // finished parts go to a car without being dragged there
   fx: Fx[]; fxId: number    // little bubbles for the view to show
   land: number              // premises level (index into the scenario's lands)
@@ -199,6 +209,7 @@ export interface State {
   brokeDays: number
   pendingRace: PendingRace | null
   lastRace: { round: number; trackId: string; pos: number[]; pts: number; text: string } | null
+  seasonEnded?: boolean     // the season is over and the promotion choice is open
   event: EventCard | null; eventCool: number; eventsSeen: string[]
   alerts: Alert[]
   log: LogLine[]

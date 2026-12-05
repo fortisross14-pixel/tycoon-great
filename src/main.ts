@@ -7,11 +7,11 @@ import { buildRoom, canPlace, edgeKey, eraseTiles, footprint, isWallEdge, moveIt
 import { isNight, step } from './sim/sim'
 import { clamp, day, idx, inB, type State } from './sim/state'
 import * as team from './sim/team'
-import { MENUS, UI, guideSteps } from './ui/ui'
+import { MENUS, UI, guideSteps, menus } from './ui/ui'
 import { Stage, type Overlay } from './view/stage'
 
 export interface Tool { kind: 'none' | 'room' | 'erase' | 'door' | 'window' | 'item' | 'move'; room?: RoomTypeId; item?: string; rot: number; moveId?: number }
-const SAVE = 'apexworks.save.v3', MEDALS = 'apexworks.medals.v1', PREFS = 'apexworks.prefs.v1'
+const SAVE = 'apexworks.save.v4', MEDALS = 'apexworks.medals.v1', PREFS = 'apexworks.prefs.v1'
 
 export class Game {
   s: State | null = null
@@ -26,7 +26,8 @@ export class Game {
   private partDrag: { wi: number; sx: number; sy: number; moved: boolean; ghost: HTMLElement | null; el: HTMLElement } | null = null
   menuOpen = false; helpOpen = false; briefOpen = false
   medals: Record<string, string[]> = {}
-  teamName = 'Apex Works'; teamColor = '#ff5a36'
+  teamName = 'Apex Works'; teamColor = '#ff5a36'; teamLogo = '⚡'
+  budget = 1
   private raceOpen = false
   dragNote = ''
   private acc = 0; private lastT = 0; private lastDay = -1; private lastUi = 0
@@ -38,7 +39,7 @@ export class Game {
 
   constructor() {
     try { this.medals = JSON.parse(localStorage.getItem(MEDALS) || '{}') } catch { /* fresh start */ }
-    try { const p = JSON.parse(localStorage.getItem(PREFS) || '{}'); if (p.name) this.teamName = p.name; if (p.color) this.teamColor = p.color } catch { /* defaults */ }
+    try { const p = JSON.parse(localStorage.getItem(PREFS) || '{}'); if (p.name) this.teamName = p.name; if (p.color) this.teamColor = p.color; if (p.logo) this.teamLogo = p.logo } catch { /* defaults */ }
     this.ui = new UI(this)
     this.stage = new Stage(document.getElementById('stage') as HTMLCanvasElement, document.getElementById('labels')!)
     this.bind()
@@ -47,7 +48,7 @@ export class Game {
 
   /* ---------- saving ---------- */
   hasSave(): string | null {
-    try { const raw = localStorage.getItem(SAVE); if (!raw) return null; const s = JSON.parse(raw) as State; return `${SCENARIO[s.scenario].name}, day ${Math.floor(s.t / 1440) + 1}` } catch { return null }
+    try { const raw = localStorage.getItem(SAVE); if (!raw) return null; const s = JSON.parse(raw) as State; return `${s.teamName ?? SCENARIO[s.scenario].name}, day ${Math.floor(s.t / 1440) + 1}` } catch { return null }
   }
   save() { if (this.s) try { localStorage.setItem(SAVE, JSON.stringify(this.s)) } catch { /* storage full or blocked */ } }
   private begin(s: State) {
@@ -64,7 +65,7 @@ export class Game {
   }
 
   input(k: string, v: string) { if (k === 'name') { this.teamName = v.trim() || 'Apex Works'; this.prefs() } }
-  private prefs() { try { localStorage.setItem(PREFS, JSON.stringify({ name: this.teamName, color: this.teamColor })) } catch { /* ignore */ } }
+  private prefs() { try { localStorage.setItem(PREFS, JSON.stringify({ name: this.teamName, color: this.teamColor, logo: this.teamLogo })) } catch { /* ignore */ } }
 
   toolHelp(): string {
     const t = this.tool
@@ -85,7 +86,8 @@ export class Game {
     const say = (e: string | null) => { if (e) this.ui.toast(e, 'bad') }
     if (!s) {
       if (cmd === 'color') { this.teamColor = p1; this.prefs() }
-      if (cmd === 'start') { this.begin(team.newGame(p1, (Date.now() & 0x7fffffff), this.teamName, this.teamColor)); this.briefOpen = true; this.s!.paused = true }
+      if (cmd === 'logo') { this.teamLogo = p1; this.prefs() }
+      if (cmd === 'start') { this.begin(team.newGame(p1, (Date.now() & 0x7fffffff), this.teamName, this.teamColor, '#141a22', this.teamLogo)); this.briefOpen = true; this.s!.paused = true }
       if (cmd === 'continue') { try { this.begin(JSON.parse(localStorage.getItem(SAVE)!)) } catch { this.ui.toast('That save could not be read.', 'bad') } }
       return
     }
@@ -104,7 +106,7 @@ export class Game {
       case 'tab': this.tab = this.tab === p1 ? '' : p1; this.remember(); break
       case 'page': this.tab = p1; this.remember(); break
       case 'menu2': {
-        const m = MENUS.find(x => x.id === p1)!
+        const m = menus(s).find(x => x.id === p1) ?? MENUS.find(x => x.id === p1)!
         const open = m.pages.some(pg => pg[0] === this.tab)
         this.tab = open ? '' : this.lastPage[p1] ?? m.pages[0][0]
         if (this.tab && this.tool.kind !== 'none') this.setTool({ kind: 'none', rot: 0 })
@@ -124,7 +126,11 @@ export class Game {
       case 'save': this.save(); this.ui.toast('Saved.', 'good'); this.menuOpen = false; break
       case 'quit': if (s.over !== 'bankrupt') this.save(); else localStorage.removeItem(SAVE); this.s = null; this.menuOpen = false; break
       case 'event': team.resolveEvent(s, +p1); break
-      case 'proj': say(team.startProject(s, p1 as AreaId, p2 as 'S')); break
+      case 'proj': say(team.startProject(s, p1 as AreaId, p2 as 'S', this.budget)); break
+      case 'budget': this.budget = +p1; break
+      case 'kart': say(team.firstKart(s, +p1)); if (s.projects.some(p => p.first)) this.tab = ''; break
+      case 'buycar': say(team.buyCar(s)); break
+      case 'unsign': team.leaveSponsor(s, +p1); break
       case 'copies': { const p = s.projects.find(x => x.id === +p1); if (p) team.setCopies(s, p.id, p.copies + +p2); break }
       case 'skiptest': team.skipTest(s, +p1); break
       case 'projup': team.moveProject(s, +p1, -1); break
@@ -375,7 +381,7 @@ export class Game {
     this.raceOpen = true
     this.setTool({ kind: 'none', rot: 0 })
     openRaceScreen(this.ui.el('race'), {
-      track: trackById(pr.trackId), entrants: pr.entrants, result: pr.result, round: pr.round, rounds: s.calendar.length, seriesName: team.tier(s).name,
+      track: trackById(pr.trackId), entrants: pr.entrants, result: pr.result, round: pr.round, rounds: s.calendar.length, seriesName: team.tier(s).name, kart: !!team.tier(s).kart, logo: s.logo,
       onDone: () => { team.finishRace(s); this.raceOpen = false; this.tab = 'season'; this.save(); this.ui.render() },
     })
   }

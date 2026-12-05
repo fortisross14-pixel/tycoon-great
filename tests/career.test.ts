@@ -13,15 +13,16 @@ const OX = 16, OZ = 18
 const START: Layout = {
   rooms: [['bay', 0, 5, 8, 7], ['design', 8, 4, 5, 4]],
   doors: [[3, 11, 'S'], [7, 6, 'E']],
-  items: [['kartstand', 1, 6, 0], ['kartstand', 4, 6, 0], ['workbench', 1, 9, 0], ['drawdesk', 10, 4, 0]],
+  items: [['kartstand', 1, 6, 0], ['workbench', 1, 9, 0], ['drawdesk', 10, 4, 0]],
 }
+const STAND2: Layout = { rooms: [], doors: [], items: [['kartstand', 4, 6, 0]] }
 const REST: Layout = {
   rooms: [['staff', 0, 1, 5, 4], ['wc', 5, 2, 3, 3]],
   doors: [[2, 5, 'N'], [6, 5, 'N']],
   items: [['canteen', 1, 2, 0], ['coffee', 0, 1, 0], ['toilet', 5, 2, 0], ['sink', 7, 2, 0]],
 }
-const TOOLS: Layout = { rooms: [], doors: [], items: [['lathe', 5, 9, 0], ['toolchest', 0, 5, 0], ['cad', 12, 6, 1]] }
-const KSHOP: Layout = { rooms: [['machine', 13, 5, 3, 7]], doors: [[13, 9, 'W']], items: [['testbench', 14, 10, 1]] }
+const TOOLS: Layout = { rooms: [], doors: [], items: [['cad', 12, 6, 1], ['testbench', 14, 10, 1]] }
+const KSHOP: Layout = { rooms: [['machine', 13, 5, 3, 7]], doors: [[13, 9, 'W']], items: [['lathe', 14, 6, 1], ['toolchest', 0, 5, 0]] }
 // trading-estate unit: rel x -5..20, z -6..11
 const UNIT: Layout = {
   rooms: [['training', -5, 7, 5, 5], ['locker', -5, 2, 5, 5], ['raceeng', 0, -5, 6, 5], ['bay', 7, -5, 5, 5]],
@@ -44,6 +45,8 @@ function raceLine(s: State): string {
 
 function tryLayout(s: State, L: Layout, cost: number): boolean {
   if (s.money < cost) return false
+  // the bot plays by the rules: nothing that is still locked
+  if (L.rooms.some(r => team.roomNeed(s, r[0])) || L.items.some(i => team.itemNeed(s, i[0]))) return false
   const errs = applyLayout(s, L, OX, OZ)
   if (errs.length) throw new Error('layout: ' + errs.join('; '))
   s.money -= cost
@@ -57,13 +60,15 @@ function hireUpTo(s: State, role: 'designer' | 'engineer' | 'technician' | 'mach
   }
 }
 
-interface Bot { start: boolean; rest: boolean; tools: boolean; shop: boolean; unit: boolean; works: boolean; bays: boolean; notes: string[] }
+interface Bot { stand2: boolean; start: boolean; rest: boolean; tools: boolean; shop: boolean; unit: boolean; works: boolean; bays: boolean; notes: string[] }
 function manage(s: State, b: Bot) {
   const m = team.tier(s).money
   for (const o of [...s.offers]) team.signSponsor(s, o.id)
   s.autoFit = true
   if (!b.start && tryLayout(s, START, 7000)) b.start = true
   hireUpTo(s, 'designer', 1); hireUpTo(s, 'mechanic', 1)
+  if (b.start && !s.cars[0].built && !s.projects.some(p => p.first)) team.firstKart(s, 1)
+  if (!b.shop && s.cars[0].built && s.money > 7000 && tryLayout(s, KSHOP, 4500)) b.shop = true
   if (!s.entered) {
     const car = s.cars[0]
     if (car.built && !car.driver) {
@@ -75,13 +80,14 @@ function manage(s: State, b: Bot) {
     return
   }
   if (!b.rest && s.money > 12000 && tryLayout(s, REST, 6000)) b.rest = true
-  if (b.rest && !b.tools && s.money > 26000 && tryLayout(s, TOOLS, 13000)) b.tools = true
-  if (b.tools && !b.shop && s.money > 30000 && tryLayout(s, KSHOP, 9000)) b.shop = true
+  if (b.rest && b.shop && !b.tools && s.money > 22000 && tryLayout(s, TOOLS, 11000)) b.tools = true
+  if (s.cars.length < 2 && s.money > team.carFee(s) * 2.5 && !team.buyCar(s)) b.notes.push(`day ${day(s)}: second car bought`)
+  if (s.cars.length > 1 && !b.stand2 && s.tier < 3 && tryLayout(s, STAND2, 600)) b.stand2 = true
   if (b.shop && !b.unit && s.money > 75000 && !team.buyLand(s)) { if (tryLayout(s, UNIT, 40000)) b.unit = true }
   if (b.unit && !b.works && s.tier >= 3 && s.money > 520000 && !team.buyLand(s)) { if (tryLayout(s, CARSHOP, 150000)) b.works = true }
   if (s.tier >= 3 && !b.bays && s.money > 20000) {
     // racing cars do not fit on kart stands: clear the garage and put proper bays in
-    for (const it of Object.values(s.items)) if (['kartstand', 'workbench', 'lathe'].includes(it.def)) removeItem(s, it.id)
+    for (const it of Object.values(s.items)) if (['kartstand', 'workbench'].includes(it.def)) removeItem(s, it.id)
     if (tryLayout(s, { rooms: [], doors: [], items: [['carbay', 1, 6, 0], ['carbay', 4, 6, 0]] }, 10000)) b.bays = true
   }
   // no car factory yet: buy the season's car from a supplier rather than race last year's
@@ -96,13 +102,14 @@ function manage(s: State, b: Bot) {
     const cur = team.driverOf(s, c)?.drv?.skill ?? 0
     const best = [...s.driverMarket].sort((x, y) => y.drv!.skill - x.drv!.skill)[0]
     if (best && best.drv!.skill > cur + 45 && s.money > best.drv!.fee * 14 + 30000 * m) team.hireDriver(s, best.id, c)
+    else if (!cur) { const cheap = [...s.driverMarket].filter(d => d.drv!.fee * 6 < s.money).sort((x, y) => y.drv!.skill - x.drv!.skill)[0]; if (cheap) team.hireDriver(s, cheap.id, c) }
   }
   {
     const open = s.projects.filter(p => p.state !== 'done')
     if (open.filter(p => p.state === 'design').length < 1 && open.length < 4) {
       const areas = (['chassis', 'aero', 'power'] as const).filter(a => team.areaOpen(s, a))
       const a = areas.sort((x, y) => team.bestLevel(s, x) - team.bestLevel(s, y))[0]
-      const size = s.money > team.projectCost(s, 'L') * 6 ? 'L' : s.money > team.projectCost(s, 'M') * 4 ? 'M' : 'S'
+      const size = s.money > team.projectCost(s, 'L') * 6 && team.sizeOpen(s, 'L') ? 'L' : s.money > team.projectCost(s, 'M') * 4 && team.sizeOpen(s, 'M') ? 'M' : 'S'
       if (s.money > team.projectCost(s, size) * 2) team.startProject(s, a, size)
     }
   }
@@ -110,7 +117,7 @@ function manage(s: State, b: Bot) {
 
 export function playSeasons(seed: number, seasons: number): { s: State; lines: string[] } {
   const s = team.newGame('career', seed)
-  const b: Bot = { start: false, rest: false, tools: false, shop: false, unit: false, works: false, bays: false, notes: [] }
+  const b: Bot = { stand2: false, start: false, rest: false, tools: false, shop: false, unit: false, works: false, bays: false, notes: [] }
   const lines: string[] = []
   let guard = 0, lastDay = -1
   while (s.season <= seasons && guard++ < 4e7 && s.over !== 'bankrupt') {
@@ -120,7 +127,9 @@ export function playSeasons(seed: number, seasons: number): { s: State; lines: s
     }
     if (s.event) {
       if (s.event.id === 'season') lines.push(`  -> end S${s.season - 1}: ${s.event.title} | money $${Math.round(s.money / 1000)}k tier ${s.tier} staff ${s.agents.length} fans ${s.fans}`)
-      team.resolveEvent(s, s.event.options.length - 1)
+      if (s.event.id === 'promo') lines.push(`  -> ${s.event.title} | $${Math.round(s.money / 1000)}k unlocks ${s.unlocks.join(',')}`)
+      const up = s.event.options.findIndex(o => o.act === 'promo:1')
+      team.resolveEvent(s, up >= 0 ? up : s.event.options.length - 1)
     }
     if (day(s) !== lastDay) { lastDay = day(s); manage(s, b); while (b.notes.length) lines.push(b.notes.shift()!) }
     if (!s.entered && day(s) > 60) break
@@ -133,6 +142,7 @@ describe('career balance', () => {
   for (const seed of [11, 23, 37]) it(`seed ${seed}: a competent player climbs out of karts`, () => {
     const { s, lines } = playSeasons(seed, 9)
     console.log(`\n=== seed ${seed} ===\n` + lines.join('\n'))
+    console.log('alerts', s.alerts.map(a => a.text).join(' | '))
     console.log('week', JSON.stringify(s.finLast), 'skills', s.agents.filter(a => a.kind === 'staff').map(a => a.role[0] + a.skill).join(' '))
     expect(s.over).not.toBe('bankrupt')
     expect(s.promoted).toBeGreaterThanOrEqual(2)

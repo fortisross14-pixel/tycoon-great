@@ -161,3 +161,30 @@ p { margin: 6px 0; } small { display: block; color: var(--muted); font-size: 12p
   #wip { right: 6px; top: calc(var(--top) + 118px); width: 190px; } .rbtn { flex: 1; }
   .partbub { width: 60px; height: 60px; }
 }
+
+/* team identity, livery, unlock ladder, team creation */
+.badge { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; font-style: normal; font-size: 14px; flex: none; box-shadow: inset 0 0 0 2px #fff3; }
+.badge.big { width: 44px; height: 44px; font-size: 24px; border-radius: 11px; } .badge.huge { width: 84px; height: 84px; font-size: 46px; border-radius: 20px; }
+.chip.teamchip { display: flex; flex-direction: row; align-items: center; gap: 7px; max-width: 230px; } .teamchip b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.teamcard { display: flex; gap: 12px; align-items: center; } .teamcard b { font-size: 17px; display: block; }
+.livery { display: block; width: 100%; max-width: 300px; margin: 2px auto; background: linear-gradient(#3a424d, #2c333c); border-radius: 10px; } .livery.wide { max-width: none; margin: 8px 0; }
+.liverybox { text-align: center; }
+.box.dim { opacity: .55; } .box.mile.done { border-color: #3ddc9755; } .box.mile small { display: block; }
+.box.sp.title { border-left: 4px solid var(--accent2); } .box.sp.partner { border-left: 4px solid #5bc0ff; }
+.create { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; max-width: 640px; }
+.create h4 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.crow { display: flex; gap: 20px; align-items: flex-start; margin-bottom: 16px; }
+.preview { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 130px; flex: none; text-align: center; } .preview b { font-size: 15px; word-break: break-word; }
+.cform { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.cform label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; display: flex; flex-direction: column; gap: 3px; }
+.cform input { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; color: var(--text); font: inherit; font-size: 16px; width: 100%; }
+.logos { display: flex; flex-wrap: wrap; gap: 5px; } .lg { width: 38px; height: 38px; font-size: 20px; border-radius: 9px; background: var(--panel2); border: 2px solid var(--line); padding: 0; } .lg.on { border-color: #fff; background: #2f3d4e; }
+.swatches { flex-wrap: wrap; } .sw { width: 34px; height: 34px; }
+.btn.big.go { background: var(--accent); border-color: var(--accent); font-size: 18px; font-weight: 800; padding: 13px; }
+.title { place-items: start center; } .tbox { width: min(640px, 100%); margin: auto 0; }
+@media (max-width: 900px) {
+  .teamchip b { display: none; } .chip.teamchip { padding: 3px 5px; }
+  .title { padding: 14px; } .crow { flex-direction: column; align-items: stretch; gap: 12px; } .preview { flex-direction: row; width: auto; text-align: left; } .badge.huge { width: 56px; height: 56px; font-size: 30px; border-radius: 14px; }
+  .create { padding: 14px; } .logo { font-size: 44px; }
+}
+@media (max-height: 520px) { #panel { top: calc(var(--top) + 4px); } }

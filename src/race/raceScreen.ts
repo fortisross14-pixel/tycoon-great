@@ -6,6 +6,10 @@ export interface RaceScreenOpts {
   entrants: Entrant[]
   result: RaceResult
   round: number; rounds: number; seriesName: string
+  /** karts (the two lowest series) instead of open-wheel racing cars */
+  kart?: boolean
+  /** emoji of the player's team, shown on the name tag of the player's cars */
+  logo?: string
   /** called once, when the player presses Continue on the results page */
   onDone: () => void
 }
@@ -84,7 +88,8 @@ function geomAt(g: TrackGeom, frac: number): GeomPoint {
   return { x: g.xs[lo] + dx * t, y: g.ys[lo] + dy * t, nx: -dy / len, ny: dx / len }
 }
 
-interface View { ox: number; oy: number; s: number; w: number }
+/** unit space -> canvas: x * s + ox, y * s + oy; w is the track width in px */
+export interface View { ox: number; oy: number; s: number; w: number }
 
 function fitView(g: TrackGeom, w: number, h: number, pad: number): View {
   const bw = g.maxX - g.minX || 1, bh = g.maxY - g.minY || 1
@@ -93,6 +98,8 @@ function fitView(g: TrackGeom, w: number, h: number, pad: number): View {
   return { s, w: trackW, ox: w / 2 - ((g.minX + g.maxX) / 2) * s, oy: h / 2 - ((g.minY + g.maxY) / 2) * s }
 }
 
+/** track width in unit space under the follow camera (a little fatter than life, so the cars read) */
+const FOLLOW_TRACK = 0.032
 const PIT_SPAN = 0.05 // the pit lane runs alongside the last 5% of the lap
 
 function pitLateral(w: number): number {
@@ -112,22 +119,32 @@ function strokeLoop(ctx: CanvasRenderingContext2D, g: TrackGeom, v: View) {
   ctx.stroke()
 }
 
-/** Draws the static circuit (ribbon, kerbs, pit lane, start line) into a w x h area. */
+/**
+ * Draws the circuit (ribbon, kerbs, pit lane, start line). Without `view` it is fitted
+ * into the w x h area; with `view` it is drawn with that scale and offset (follow camera).
+ */
 export function drawTrackMap(
   ctx: CanvasRenderingContext2D, g: TrackGeom, w: number, h: number,
-  opts: { pad?: number; pal?: Partial<Palette>; pitLane?: boolean } = {},
+  opts: { pad?: number; pal?: Partial<Palette>; pitLane?: boolean; view?: View } = {},
 ): View {
   const pal: Palette = {
     asphalt: '#2b3542', kerbA: '#e8edf2', kerbB: '#ff5a36', pit: '#3a4757', line: '#e8edf2',
     text: '#e8edf2', gold: '#ffd23f', bg: '#0e1217', ...opts.pal,
   }
-  const v = fitView(g, w, h, opts.pad ?? 28)
+  const v = opts.view ?? fitView(g, w, h, opts.pad ?? 28)
+  const big = v.w > 20 // close-up: proportions tuned for a wide ribbon
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
 
+  if (big) {
+    // verge either side of the circuit
+    ctx.strokeStyle = 'rgba(61,220,151,0.055)'
+    ctx.lineWidth = v.w * 2.1
+    strokeLoop(ctx, g, v)
+  }
   // soft glow under the circuit
   ctx.strokeStyle = 'rgba(0,0,0,0.45)'
-  ctx.lineWidth = v.w + 12
+  ctx.lineWidth = v.w + (big ? v.w * 0.5 : 12)
   strokeLoop(ctx, g, v)
 
   if (opts.pitLane !== false) {
@@ -149,10 +166,11 @@ export function drawTrackMap(
   // kerb edge: pale band with accent dashes, then the asphalt on top
   ctx.lineCap = 'butt'
   ctx.strokeStyle = pal.kerbA
-  ctx.lineWidth = v.w + 3.5
+  ctx.lineWidth = v.w + (big ? v.w * 0.16 : 3.5)
   strokeLoop(ctx, g, v)
   ctx.strokeStyle = pal.kerbB
-  ctx.setLineDash([v.w * 0.9, v.w * 0.9])
+  const dash = big ? v.w * 0.3 : v.w * 0.9
+  ctx.setLineDash([dash, dash])
   strokeLoop(ctx, g, v)
   ctx.setLineDash([])
   ctx.strokeStyle = pal.asphalt
@@ -162,27 +180,134 @@ export function drawTrackMap(
   // start / finish line
   const s = geomAt(g, 0)
   const sx = v.ox + s.x * v.s, sy = v.oy + s.y * v.s
-  const half = v.w / 2 + 3
+  const half = v.w / 2 + (big ? v.w * 0.08 : 3)
   ctx.strokeStyle = pal.line
-  ctx.lineWidth = Math.max(2, v.w * 0.28)
+  ctx.lineWidth = Math.max(2, Math.min(6, v.w * 0.28))
   ctx.beginPath()
   ctx.moveTo(sx - s.nx * half, sy - s.ny * half)
   ctx.lineTo(sx + s.nx * half, sy + s.ny * half)
   ctx.stroke()
   // direction arrow just past the line
-  const a = geomAt(g, 0.012)
+  const k = big ? 1.8 : 1
+  const a = geomAt(g, big ? 0.006 : 0.012)
   const ax = v.ox + a.x * v.s, ay = v.oy + a.y * v.s
   const tx = a.ny, ty = -a.nx // forward tangent
-  const out = -g.inside * (v.w / 2 + 9)
+  const out = -g.inside * (v.w / 2 + (big ? v.w * 0.08 : 0) + 9 * k)
   const bx = ax + a.nx * out, by = ay + a.ny * out
   ctx.fillStyle = pal.line
   ctx.beginPath()
-  ctx.moveTo(bx + tx * 5, by + ty * 5)
-  ctx.lineTo(bx - tx * 4 + a.nx * 4, by - ty * 4 + a.ny * 4)
-  ctx.lineTo(bx - tx * 4 - a.nx * 4, by - ty * 4 - a.ny * 4)
+  ctx.moveTo(bx + tx * 5 * k, by + ty * 5 * k)
+  ctx.lineTo(bx - tx * 4 * k + a.nx * 4 * k, by - ty * 4 * k + a.ny * 4 * k)
+  ctx.lineTo(bx - tx * 4 * k - a.nx * 4 * k, by - ty * 4 * k - a.ny * 4 * k)
   ctx.closePath()
   ctx.fill()
   return v
+}
+
+// ---------------------------------------------------------------- car sprites
+
+function spriteParts(ctx: CanvasRenderingContext2D, L: number, kart: boolean, part: 'wheels' | 'wings' | 'body') {
+  const r = (x0: number, x1: number, hw: number) => ctx.rect(x0 * L, -hw * L, (x1 - x0) * L, hw * 2 * L)
+  const wheel = (cx: number, cy: number, len: number, wid: number) =>
+    ctx.rect((cx - len / 2) * L, (cy - wid / 2) * L, len * L, wid * L)
+  if (kart) {
+    if (part === 'wheels') {
+      for (const sy of [-1, 1]) { wheel(-0.27, sy * 0.3, 0.24, 0.15); wheel(0.25, sy * 0.28, 0.2, 0.12) }
+    } else if (part === 'wings') {
+      r(-0.5, -0.4, 0.27) // rear bumper
+      r(0.38, 0.5, 0.25) // front bumper
+    } else {
+      // floor tray with side pods
+      ctx.moveTo(-0.4 * L, -0.15 * L)
+      ctx.lineTo(-0.1 * L, -0.21 * L)
+      ctx.lineTo(0.12 * L, -0.21 * L)
+      ctx.lineTo(0.4 * L, -0.1 * L)
+      ctx.lineTo(0.4 * L, 0.1 * L)
+      ctx.lineTo(0.12 * L, 0.21 * L)
+      ctx.lineTo(-0.1 * L, 0.21 * L)
+      ctx.lineTo(-0.4 * L, 0.15 * L)
+      ctx.closePath()
+    }
+    return
+  }
+  if (part === 'wheels') {
+    for (const sy of [-1, 1]) { wheel(-0.27, sy * 0.18, 0.21, 0.115); wheel(0.25, sy * 0.175, 0.18, 0.1) }
+  } else if (part === 'wings') {
+    r(-0.5, -0.41, 0.17) // rear wing
+    r(0.4, 0.5, 0.2) // front wing
+  } else {
+    ctx.moveTo(-0.43 * L, -0.06 * L)
+    ctx.lineTo(-0.16 * L, -0.115 * L)
+    ctx.lineTo(0.06 * L, -0.105 * L)
+    ctx.lineTo(0.2 * L, -0.045 * L)
+    ctx.lineTo(0.46 * L, -0.028 * L)
+    ctx.lineTo(0.46 * L, 0.028 * L)
+    ctx.lineTo(0.2 * L, 0.045 * L)
+    ctx.lineTo(0.06 * L, 0.105 * L)
+    ctx.lineTo(-0.16 * L, 0.115 * L)
+    ctx.lineTo(-0.43 * L, 0.06 * L)
+    ctx.closePath()
+  }
+}
+
+/** top-down car (or kart) of length L centred on x,y and pointing along `ang` */
+function drawCarSprite(
+  ctx: CanvasRenderingContext2D, x: number, y: number, ang: number, L: number,
+  color: string, helmet: string, kart: boolean, edge: string, edgeW: number,
+) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.rotate(ang)
+  ctx.lineJoin = 'round'
+  // silhouette outline first, everything else is filled over it
+  ctx.strokeStyle = edge
+  ctx.lineWidth = edgeW * 2
+  ctx.beginPath()
+  spriteParts(ctx, L, kart, 'wheels')
+  spriteParts(ctx, L, kart, 'wings')
+  spriteParts(ctx, L, kart, 'body')
+  ctx.stroke()
+  ctx.fillStyle = '#0b0e12'
+  ctx.beginPath()
+  spriteParts(ctx, L, kart, 'wheels')
+  ctx.fill()
+  ctx.beginPath()
+  spriteParts(ctx, L, kart, 'wings')
+  ctx.fillStyle = color
+  ctx.fill()
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'
+  ctx.fill()
+  ctx.fillStyle = color
+  ctx.beginPath()
+  spriteParts(ctx, L, kart, 'body')
+  ctx.fill()
+  if (L >= 9) {
+    // cockpit / seat, then the helmet
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'
+    ctx.beginPath()
+    if (kart) ctx.rect(-0.3 * L, -0.11 * L, 0.3 * L, 0.22 * L)
+    else ctx.ellipse(-0.04 * L, 0, 0.12 * L, 0.06 * L, 0, 0, Math.PI * 2)
+    ctx.fill()
+    if (kart) {
+      // steering column
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)'
+      ctx.lineWidth = Math.max(1, L * 0.05)
+      ctx.beginPath()
+      ctx.moveTo(0.02 * L, 0)
+      ctx.lineTo(0.3 * L, 0)
+      ctx.stroke()
+    }
+  }
+  ctx.fillStyle = helmet
+  ctx.beginPath()
+  ctx.arc((kart ? -0.1 : -0.05) * L, 0, Math.max(1, (kart ? 0.105 : 0.055) * L), 0, Math.PI * 2)
+  ctx.fill()
+  if (L >= 14) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)'
+    ctx.lineWidth = 1
+    ctx.stroke()
+  }
+  ctx.restore()
 }
 
 // ---------------------------------------------------------------- small DOM helpers
@@ -455,8 +580,14 @@ export function openRaceScreen(parent: HTMLElement, o: RaceScreenOpts): { close(
       speeds.append(b)
       return { s, b }
     })
-    const hint = h('span', 'rc-hint', 'Space: pause')
-    controls.append(playBtn, speeds, hint, button('Skip to result', 'rc-btn-ghost rc-skip', showResults))
+    const camBtn = button('', 'rc-cam', () => setFollow(!follow))
+    const camLabel = h('span', '', 'Follow')
+    camBtn.append(h('span', 'rc-cam-pre', 'View: '), camLabel)
+    camBtn.title = 'Switch between the follow camera and the whole circuit (V)'
+    const hint = h('span', 'rc-hint', 'Space: pause · V: view')
+    const skipBtn = button('Skip', 'rc-btn-ghost rc-skip', showResults)
+    skipBtn.append(h('span', 'rc-skip-long', ' to result'))
+    controls.append(playBtn, speeds, camBtn, hint, skipBtn)
     wrap.append(map, tower, ticker, controls)
     body.replaceChildren(wrap)
 
@@ -470,6 +601,20 @@ export function openRaceScreen(parent: HTMLElement, o: RaceScreenOpts): { close(
     let rowH = 30
     let view: View = { ox: 0, oy: 0, s: 1, w: 8 }
     let cw = 0, ch = 0, dpr = 1
+    // follow camera: zoomed in on the player's car, with the whole circuit as a minimap
+    const kart = !!o.kart
+    let follow = true
+    try { follow = localStorage.getItem('rc-cam') !== 'overview' } catch { /* storage unavailable */ }
+    let followW = 44 // track width in px at zoom 1
+    let zoom = 1 // eases out at the faster replay speeds
+    let camId = ''
+    let camDX = 0, camDY = 0 // unit-space offset that decays after the camera changes car
+    let frameDt = 0
+    const mini = document.createElement('canvas')
+    let miniView: View = { ox: 0, oy: 0, s: 1, w: 2 }
+    let miniW = 0, miniH = 0
+    let v0: View = view // last follow view
+    const latOf = new Map(o.entrants.map((e) => [e.id, hash01(e.id + '|lat') - 0.5]))
     const layer = document.createElement('canvas')
     const ctx = canvas.getContext('2d')
     const maxGap = Math.max(0, ...result.results.filter((r) => r.status === 'finished').map((r) => r.gap))
@@ -513,6 +658,15 @@ export function openRaceScreen(parent: HTMLElement, o: RaceScreenOpts): { close(
       }
     }
     setSpeed(1)
+    function setFollow(f: boolean) {
+      follow = f
+      camLabel.textContent = f ? 'Follow' : 'Overview'
+      camBtn.setAttribute('aria-label', `View: ${f ? 'follow camera' : 'whole circuit'}. Press to switch.`)
+      map.classList.toggle('rc-follow', f)
+      camId = ''
+      try { localStorage.setItem('rc-cam', f ? 'follow' : 'overview') } catch { /* storage unavailable */ }
+      if (cw) render(true)
+    }
 
     function layout() {
       const r = map.getBoundingClientRect()
@@ -527,6 +681,44 @@ export function openRaceScreen(parent: HTMLElement, o: RaceScreenOpts): { close(
         lc.clearRect(0, 0, cw, ch)
         view = drawTrackMap(lc, geom, cw, ch, { pad: Math.max(22, Math.min(cw, ch) * 0.07), pal })
       }
+      followW = clamp(Math.min(cw, ch) * 0.1, 26, 46)
+      // minimap: a plain outline of the circuit, drawn once
+      const bw = geom.maxX - geom.minX || 1, bh = geom.maxY - geom.minY || 1
+      miniW = Math.round(clamp(cw * 0.3, 84, 290))
+      miniH = Math.round(Math.min(ch * 0.42, clamp((miniW * bh) / bw, miniW * 0.5, miniW)))
+      const mp = Math.max(7, miniW * 0.07)
+      const ms = Math.min((miniW - mp * 2) / bw, (miniH - mp * 2) / bh)
+      miniView = {
+        s: ms, w: clamp(miniW / 55, 2, 3.5),
+        ox: miniW / 2 - ((geom.minX + geom.maxX) / 2) * ms, oy: miniH / 2 - ((geom.minY + geom.maxY) / 2) * ms,
+      }
+      mini.width = Math.round(miniW * dpr)
+      mini.height = Math.round(miniH * dpr)
+      const mc = mini.getContext('2d')
+      if (mc) {
+        mc.setTransform(dpr, 0, 0, dpr, 0, 0)
+        mc.fillStyle = 'rgba(8,11,15,0.72)'
+        mc.beginPath()
+        if (mc.roundRect) mc.roundRect(0, 0, miniW, miniH, 8)
+        else mc.rect(0, 0, miniW, miniH)
+        mc.fill()
+        mc.strokeStyle = 'rgba(255,255,255,0.14)'
+        mc.lineWidth = 1
+        mc.stroke()
+        mc.lineJoin = 'round'
+        mc.strokeStyle = 'rgba(232,237,242,0.55)'
+        mc.lineWidth = miniView.w
+        strokeLoop(mc, geom, miniView)
+        const s0 = geomAt(geom, 0)
+        const sx = miniView.ox + s0.x * ms, sy = miniView.oy + s0.y * ms
+        mc.strokeStyle = '#ffffff'
+        mc.lineWidth = 2
+        mc.beginPath()
+        mc.moveTo(sx - s0.nx * (miniView.w + 1.5), sy - s0.ny * (miniView.w + 1.5))
+        mc.lineTo(sx + s0.nx * (miniView.w + 1.5), sy + s0.ny * (miniView.w + 1.5))
+        mc.stroke()
+      }
+      camId = ''
       const avail = tower.clientHeight - towerHead.offsetHeight - 6
       rowH = clamp(Math.floor(avail / Math.max(1, cars.length)), 25, 36)
       list.style.height = `${rowH * cars.length}px`
@@ -582,45 +774,116 @@ export function openRaceScreen(parent: HTMLElement, o: RaceScreenOpts): { close(
 
     function draw() {
       if (!ctx) return
-      ctx.setTransform(1, 0, 0, 1, 0, 0)
-      ctx.clearRect(0, 0, canvas.width, canvas.height)
-      ctx.drawImage(layer, 0, 0)
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      const rad = Math.max(4, view.w * 0.46)
-      const radMe = Math.max(9.5, view.w * 0.8)
+      const dt = frameDt
+      frameDt = 0
       let leadId = ''
       let leadP = -Infinity
       for (const c of cars) {
         const st = states.get(c.e.id)!
         if (!st.out && st.p > leadP) { leadP = st.p; leadId = c.e.id }
       }
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      let v = view
+      if (follow) {
+        // the first of the player's cars still running, else the leader
+        const mine = cars.find((c) => c.e.isPlayer && !states.get(c.e.id)!.out)
+        const id = mine ? mine.e.id : leadId
+        const zt = speed >= 16 ? 0.6 : speed >= 4 ? 0.8 : 1
+        zoom += (zt - zoom) * (dt ? 1 - Math.exp(-dt * 4) : 1)
+        const s = (followW / FOLLOW_TRACK) * zoom
+        const tp = geomAt(geom, id ? states.get(id)!.p : 0)
+        if (id !== camId) {
+          // changing car: keep the picture where it is and glide across
+          if (camId) { camDX = (cw / 2 - v0.ox) / v0.s - tp.x; camDY = (ch / 2 - v0.oy) / v0.s - tp.y }
+          else camDX = camDY = 0
+          camId = id
+        }
+        const k = Math.exp(-dt * 3.5)
+        camDX *= k; camDY *= k
+        v = { s, w: followW * zoom, ox: cw / 2 - (tp.x + camDX) * s, oy: ch / 2 - (tp.y + camDY) * s }
+        v0 = v
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        // ground grid that moves with the camera
+        const gs = 64 * zoom
+        ctx.strokeStyle = 'rgba(255,255,255,0.03)'
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        for (let x = ((v.ox % gs) + gs) % gs; x < cw; x += gs) { ctx.moveTo(x, 0); ctx.lineTo(x, ch) }
+        for (let y = ((v.oy % gs) + gs) % gs; y < ch; y += gs) { ctx.moveTo(0, y); ctx.lineTo(cw, y) }
+        ctx.stroke()
+        drawTrackMap(ctx, geom, cw, ch, { pal, view: v })
+      } else {
+        ctx.drawImage(layer, 0, 0)
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      }
+
+      const unitL = v.w * (kart ? 0.5 : 0.64) * (follow ? 1 : 1.5)
+      const sprites = unitL >= 6
+      const rad = Math.max(4, v.w * 0.46)
+      const radMe = Math.max(9.5, v.w * 0.8)
+      const latScale = v.w * (follow ? 0.5 : sprites ? 0.4 : 0)
+      const tagFont = `700 ${follow ? 11 : 10}px system-ui, -apple-system, "Segoe UI", sans-serif`
       const drawCar = (c: CarTL) => {
         const st = states.get(c.e.id)!
         if (st.alpha <= 0.01) return
         const g = geomAt(geom, st.p)
-        const off = st.lat * view.w * 1.35 * geom.inside
-        const x = view.ox + g.x * view.s + g.nx * off
-        const y = view.oy + g.y * view.s + g.ny * off
+        const off = st.lat * v.w * 1.35 * geom.inside + (1 - st.lat) * latScale * (latOf.get(c.e.id) ?? 0)
+        const x = v.ox + g.x * v.s + g.nx * off
+        const y = v.oy + g.y * v.s + g.ny * off
+        if (x < -60 || y < -60 || x > cw + 60 || y > ch + 60) return
+        const me = c.e.isPlayer
+        const lead = c.e.id === leadId
         ctx.globalAlpha = st.alpha * (st.pit ? 0.8 : 1)
-        const r = c.e.isPlayer ? radMe : rad
-        ctx.beginPath()
-        ctx.arc(x, y, r, 0, Math.PI * 2)
-        ctx.fillStyle = c.e.color
-        ctx.fill()
-        ctx.lineWidth = c.e.isPlayer ? 2.2 : 1
-        ctx.strokeStyle = c.e.isPlayer ? '#ffffff' : c.e.id === leadId ? pal.gold : 'rgba(8,11,15,0.85)'
-        if (!c.e.isPlayer && c.e.id === leadId) ctx.lineWidth = 2
-        ctx.stroke()
-        if (c.e.isPlayer) {
-          ctx.fillStyle = c.ink
-          ctx.font = `700 ${Math.round(r * 0.95)}px system-ui, -apple-system, "Segoe UI", sans-serif`
-          ctx.textAlign = 'center'
-          ctx.textBaseline = 'middle'
-          ctx.fillText(c.ini, x, y + 0.5)
+        let r: number
+        if (sprites) {
+          const L = unitL * (me && !follow ? 1.3 : 1)
+          r = L * 0.42
+          // heading from a chord about one car long, so it does not snap between segments
+          const d = (L * 0.5) / v.s / geom.total
+          const a = geomAt(geom, st.p - d), b = geomAt(geom, st.p + d)
+          drawCarSprite(ctx, x, y, Math.atan2(b.y - a.y, b.x - a.x), L, c.e.color, c.ink, kart,
+            me ? '#ffffff' : lead ? pal.gold : 'rgba(8,11,15,0.85)', me || lead ? Math.max(1.4, L * 0.07) : 1)
+          if (me) {
+            // name tag above the car
+            const label = (o.logo ? o.logo + ' ' : '') + c.ini
+            ctx.font = tagFont
+            const tw = Math.ceil(ctx.measureText(label).width) + 10
+            const th = follow ? 17 : 15
+            const tx = x - tw / 2, ty = y - L * 0.5 - th - (follow ? 7 : 4)
+            ctx.beginPath()
+            if (ctx.roundRect) ctx.roundRect(tx, ty, tw, th, 4)
+            else ctx.rect(tx, ty, tw, th)
+            ctx.fillStyle = c.e.color
+            ctx.fill()
+            ctx.lineWidth = 1.5
+            ctx.strokeStyle = '#ffffff'
+            ctx.stroke()
+            ctx.fillStyle = c.ink
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'middle'
+            ctx.fillText(label, x, ty + th / 2 + 0.5)
+          }
+        } else {
+          r = me ? radMe : rad
+          ctx.beginPath()
+          ctx.arc(x, y, r, 0, Math.PI * 2)
+          ctx.fillStyle = c.e.color
+          ctx.fill()
+          ctx.lineWidth = me ? 2.2 : lead ? 2 : 1
+          ctx.strokeStyle = me ? '#ffffff' : lead ? pal.gold : 'rgba(8,11,15,0.85)'
+          ctx.stroke()
+          if (me) {
+            ctx.fillStyle = c.ink
+            ctx.font = `700 ${Math.round(r * 0.95)}px system-ui, -apple-system, "Segoe UI", sans-serif`
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'middle'
+            ctx.fillText(c.ini, x, y + 0.5)
+          }
         }
         if (st.out && st.alpha > 0.05) {
           ctx.strokeStyle = '#ffffff'
-          ctx.lineWidth = 1.5
+          ctx.lineWidth = sprites ? 2 : 1.5
           ctx.beginPath()
           ctx.moveTo(x - r * 0.6, y - r * 0.6); ctx.lineTo(x + r * 0.6, y + r * 0.6)
           ctx.moveTo(x + r * 0.6, y - r * 0.6); ctx.lineTo(x - r * 0.6, y + r * 0.6)
@@ -632,12 +895,38 @@ export function openRaceScreen(parent: HTMLElement, o: RaceScreenOpts): { close(
       for (const c of sorted) if (!c.e.isPlayer) drawCar(c)
       for (const c of sorted) if (c.e.isPlayer) drawCar(c)
       ctx.globalAlpha = 1
+
+      if (follow && miniW) {
+        // whole circuit in the corner
+        const mx = cw - miniW - 10, my = ch - miniH - 10
+        ctx.drawImage(mini, mx, my, miniW, miniH)
+        const dot = (c: CarTL) => {
+          const st = states.get(c.e.id)!
+          if (st.alpha <= 0.01) return
+          const g = geomAt(geom, st.p)
+          const x = mx + miniView.ox + g.x * miniView.s, y = my + miniView.oy + g.y * miniView.s
+          ctx.globalAlpha = st.alpha
+          ctx.beginPath()
+          ctx.arc(x, y, c.e.isPlayer ? 4 : 2.3, 0, Math.PI * 2)
+          ctx.fillStyle = c.e.color
+          ctx.fill()
+          if (c.e.isPlayer) {
+            ctx.lineWidth = 1.6
+            ctx.strokeStyle = '#ffffff'
+            ctx.stroke()
+          }
+        }
+        for (const c of sorted) if (!c.e.isPlayer) dot(c)
+        for (const c of sorted) if (c.e.isPlayer) dot(c)
+        ctx.globalAlpha = 1
+      }
     }
 
     function tick(now: number) {
       raf = requestAnimationFrame(tick)
       const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0
       lastT = now
+      frameDt = dt
       if (playing) u = Math.min(uEnd, u + (dt * speed) / 2.5)
       render(false)
       if (u >= uEnd) showResults()
@@ -663,6 +952,10 @@ export function openRaceScreen(parent: HTMLElement, o: RaceScreenOpts): { close(
     ro.observe(map)
     ro.observe(tower)
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (!e.repeat) setFollow(!follow)
+        return
+      }
       if (e.code !== 'Space' && e.key !== ' ') return
       e.preventDefault()
       if (!e.repeat) setPlaying(!playing)
@@ -682,6 +975,7 @@ export function openRaceScreen(parent: HTMLElement, o: RaceScreenOpts): { close(
     }
 
     layout()
+    setFollow(follow)
     render(true)
     raf = requestAnimationFrame(tick)
   }
